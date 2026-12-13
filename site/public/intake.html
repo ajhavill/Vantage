@@ -6,37 +6,37 @@
 <title>Tell us about your space</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/vantage.css"/>
 <style>
   .iq-top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:12px 22px;
     background:rgba(252,251,248,.92);backdrop-filter:saturate(1.4) blur(8px);border-bottom:1px solid var(--line)}
-  .iq-top .logo{font:800 19px/1 'Bricolage Grotesque',sans-serif;color:var(--ink)}
+  .iq-top .logo{font:800 19px/1 'Hanken Grotesk',sans-serif;color:var(--ink)}
   .iq-top .logo .dot{color:var(--accent)}
-  .iq-top .by{font:500 11.5px Inter;color:var(--ink-faint)}
+  .iq-top .by{font:500 11.5px Hanken Grotesk;color:var(--ink-faint)}
   .iq-wrap{max-width:760px;margin:0 auto;padding:34px 22px 80px}
-  .iq-hero h1{font:700 30px/1.15 'Bricolage Grotesque',sans-serif;color:var(--ink);margin:0 0 8px;letter-spacing:-.01em}
-  .iq-hero p{font:400 14px/1.6 Inter;color:var(--ink-soft);margin:0 0 6px}
-  .iq-for{font:600 12px Inter;color:var(--accent);margin-top:10px}
+  .iq-hero h1{font:700 30px/1.15 'Hanken Grotesk',sans-serif;color:var(--ink);margin:0 0 8px;letter-spacing:-.01em}
+  .iq-hero p{font:400 14px/1.6 Hanken Grotesk;color:var(--ink-soft);margin:0 0 6px}
+  .iq-for{font:600 12px Hanken Grotesk;color:var(--accent);margin-top:10px}
   .iq-sec{margin-top:30px;border:1px solid var(--line);border-radius:16px;background:var(--paper-2);padding:22px 22px 8px}
-  .iq-sec h2{font:700 15px Inter;color:var(--ink);margin:0 0 2px;display:flex;align-items:center;gap:9px}
+  .iq-sec h2{font:700 15px Hanken Grotesk;color:var(--ink);margin:0 0 2px;display:flex;align-items:center;gap:9px}
   .iq-sec .step{font:700 11px 'JetBrains Mono',monospace;color:#fff;background:var(--accent);border-radius:50%;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;flex:none}
-  .iq-sec .sh{font:400 12.5px Inter;color:var(--ink-faint);margin:0 0 14px 31px}
+  .iq-sec .sh{font:400 12.5px Hanken Grotesk;color:var(--ink-faint);margin:0 0 14px 31px}
   .iq-f{margin-bottom:18px}
-  .iq-f>label{display:block;font:600 12.5px Inter;color:var(--ink);margin-bottom:7px}
+  .iq-f>label{display:block;font:600 12.5px Hanken Grotesk;color:var(--ink);margin-bottom:7px}
   .iq-f .hint{font-weight:400;color:var(--ink-faint)}
   .iq-f input[type=text],.iq-f input[type=email],.iq-f input[type=number],.iq-f select,.iq-f textarea{
-    width:100%;font:500 14px Inter;padding:10px 12px;border:1px solid var(--line-2);border-radius:10px;background:#fff;color:var(--ink);box-sizing:border-box}
+    width:100%;font:500 14px Hanken Grotesk;padding:10px 12px;border:1px solid var(--line-2);border-radius:10px;background:#fff;color:var(--ink);box-sizing:border-box}
   .iq-f textarea{min-height:74px;resize:vertical}
   .iq-f input:focus,.iq-f select:focus,.iq-f textarea:focus{outline:none;border-color:var(--accent)}
   .iq-row2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
   .iq-chips{display:flex;flex-wrap:wrap;gap:8px}
-  .iq-chip{display:inline-flex;align-items:center;gap:7px;font:500 13px Inter;color:var(--ink);background:#fff;
+  .iq-chip{display:inline-flex;align-items:center;gap:7px;font:500 13px Hanken Grotesk;color:var(--ink);background:#fff;
     border:1px solid var(--line-2);border-radius:30px;padding:8px 14px;cursor:pointer;user-select:none}
   .iq-chip input{display:none}
   .iq-chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
   .iq-seg{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--line-2);border-radius:10px;overflow:hidden}
-  .iq-seg label{flex:1;text-align:center;font:500 12.5px Inter;color:var(--ink-soft);padding:9px 8px;cursor:pointer;border-left:1px solid var(--line-2);min-width:84px}
+  .iq-seg label{flex:1;text-align:center;font:500 12.5px Hanken Grotesk;color:var(--ink-soft);padding:9px 8px;cursor:pointer;border-left:1px solid var(--line-2);min-width:84px}
   .iq-seg label:first-child{border-left:0}
   .iq-seg input{display:none}
   .iq-seg label.on{background:var(--accent);color:#fff}
@@ -44,22 +44,22 @@
     border-radius:12px;padding:22px;cursor:pointer;text-align:center;background:#fff}
   .iq-upload:hover{border-color:var(--accent)}
   .iq-upload input[type=file]{display:none}
-  .iq-upload .big{font:600 14px Inter;color:var(--ink)}
-  .iq-upload .small{font:400 12px/1.5 Inter;color:var(--ink-faint);max-width:430px}
+  .iq-upload .big{font:600 14px Hanken Grotesk;color:var(--ink)}
+  .iq-upload .small{font:400 12px/1.5 Hanken Grotesk;color:var(--ink-faint);max-width:430px}
   .iq-upload svg{color:var(--ink-faint);margin-bottom:4px}
-  .iq-filename{font:500 12.5px Inter;color:var(--accent);margin-top:8px}
+  .iq-filename{font:500 12.5px Hanken Grotesk;color:var(--accent);margin-top:8px}
   .iq-amen{display:flex;flex-direction:column;gap:10px}
   .iq-amrow{display:grid;grid-template-columns:130px 1fr;align-items:center;gap:12px}
-  .iq-amrow .nm{font:600 13px Inter;color:var(--ink)}
+  .iq-amrow .nm{font:600 13px Hanken Grotesk;color:var(--ink)}
   .iq-submit{margin-top:28px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
-  .iq-submit button{font:600 15px Inter;color:#fff;background:var(--building);border:0;border-radius:11px;padding:13px 28px;cursor:pointer}
+  .iq-submit button{font:600 15px Hanken Grotesk;color:#fff;background:var(--building);border:0;border-radius:11px;padding:13px 28px;cursor:pointer}
   .iq-submit button:disabled{opacity:.6;cursor:default}
-  .iq-submit .note{font:400 12px Inter;color:var(--ink-faint)}
-  .iq-err{font:500 13px Inter;color:#C2453F;margin-top:10px}
+  .iq-submit .note{font:400 12px Hanken Grotesk;color:var(--ink-faint)}
+  .iq-err{font:500 13px Hanken Grotesk;color:#C2453F;margin-top:10px}
   .iq-thanks{max-width:560px;margin:80px auto;text-align:center;padding:0 22px}
-  .iq-thanks .ic{width:64px;height:64px;border-radius:50%;background:rgba(45,110,126,.12);display:flex;align-items:center;justify-content:center;margin:0 auto 18px}
-  .iq-thanks h1{font:700 26px 'Bricolage Grotesque',sans-serif;color:var(--ink);margin:0 0 10px}
-  .iq-thanks p{font:400 14px/1.6 Inter;color:var(--ink-soft)}
+  .iq-thanks .ic{width:64px;height:64px;border-radius:50%;background:rgba(31,79,216,.12);display:flex;align-items:center;justify-content:center;margin:0 auto 18px}
+  .iq-thanks h1{font:700 26px 'Hanken Grotesk',sans-serif;color:var(--ink);margin:0 0 10px}
+  .iq-thanks p{font:400 14px/1.6 Hanken Grotesk;color:var(--ink-soft)}
   @media(max-width:560px){.iq-row2{grid-template-columns:1fr}.iq-amrow{grid-template-columns:1fr;gap:6px}.iq-seg label{min-width:64px}}
 </style>
 </head>
@@ -214,7 +214,7 @@
 
 <!-- THANK YOU -->
 <div class="iq-thanks" id="iqThanks" style="display:none">
-  <div class="ic"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#2D6E7E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>
+  <div class="ic"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#1F4FD8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>
   <h1>Thank you!</h1>
   <p id="iqThanksMsg">Your answers are on their way to your broker They'll put together a tailored shortlist of buildings that fit your team and follow up shortly.</p>
 </div>

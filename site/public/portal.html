@@ -6,75 +6,75 @@
 <title>Your portal — Vantage</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/vantage.css"/>
 <style>
   .pt-top{display:flex;align-items:center;gap:14px;padding:15px 24px;border-bottom:1px solid var(--line);background:var(--paper-2);position:sticky;top:0;z-index:10}
-  .pt-brand{font:800 18px 'Bricolage Grotesque';color:var(--ink)}
+  .pt-brand{font:800 18px 'Hanken Grotesk';color:var(--ink)}
   .pt-brand .dot{color:var(--accent)}
-  .pt-by{font:500 11px Inter;color:var(--ink-faint);letter-spacing:.04em;text-transform:uppercase}
-  .pt-user{margin-left:auto;display:flex;align-items:center;gap:12px;font:500 12.5px Inter;color:var(--ink-soft)}
+  .pt-by{font:500 11px Hanken Grotesk;color:var(--ink-faint);letter-spacing:.04em;text-transform:uppercase}
+  .pt-user{margin-left:auto;display:flex;align-items:center;gap:12px;font:500 12.5px Hanken Grotesk;color:var(--ink-soft)}
   .pt-user b{color:var(--ink)}
-  .pt-out{font:600 12px Inter;color:var(--ink-soft);background:none;border:1px solid var(--line-2);border-radius:8px;padding:6px 12px;cursor:pointer}
+  .pt-out{font:600 12px Hanken Grotesk;color:var(--ink-soft);background:none;border:1px solid var(--line-2);border-radius:8px;padding:6px 12px;cursor:pointer}
   .pt-out:hover{border-color:var(--accent);color:var(--accent)}
-  .pt-preview{background:#8a6d1d;color:#fff;font:600 11.5px Inter;text-align:center;padding:7px 12px}
+  .pt-preview{background:#8a6d1d;color:#fff;font:600 11.5px Hanken Grotesk;text-align:center;padding:7px 12px}
 
   .pt-wrap{max-width:1080px;margin:0 auto;padding:26px 24px 60px}
-  .pt-h{font:700 23px 'Bricolage Grotesque';color:var(--ink);margin-bottom:4px}
-  .pt-sub{font:400 13px Inter;color:var(--ink-faint);margin-bottom:24px}
+  .pt-h{font:700 23px 'Hanken Grotesk';color:var(--ink);margin-bottom:4px}
+  .pt-sub{font:400 13px Hanken Grotesk;color:var(--ink-faint);margin-bottom:24px}
   .pt-sec{margin-top:30px}
-  .pt-sec-h{font:700 15px 'Bricolage Grotesque';color:var(--ink);margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
-  .pt-empty{font:500 13px Inter;color:var(--ink-faint);padding:22px 0}
+  .pt-sec-h{font:700 15px 'Hanken Grotesk';color:var(--ink);margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  .pt-empty{font:500 13px Hanken Grotesk;color:var(--ink-faint);padding:22px 0}
 
   .dealgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
   .dcard{display:block;border:1px solid var(--line);border-radius:13px;background:var(--paper-2);padding:17px 18px;text-decoration:none;transition:border-color .12s}
   .dcard:hover{border-color:var(--accent)}
-  .dcard .st{display:inline-block;font:700 10px Inter;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);background:rgba(45,110,126,.09);border-radius:6px;padding:3px 8px}
-  .dcard .nm{font:700 16px 'Bricolage Grotesque';color:var(--ink);margin-top:9px}
-  .dcard .bl{font:500 12px Inter;color:var(--ink-soft);margin-top:3px;line-height:1.5}
+  .dcard .st{display:inline-block;font:700 10px Hanken Grotesk;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);background:rgba(31,79,216,.09);border-radius:6px;padding:3px 8px}
+  .dcard .nm{font:700 16px 'Hanken Grotesk';color:var(--ink);margin-top:9px}
+  .dcard .bl{font:500 12px Hanken Grotesk;color:var(--ink-soft);margin-top:3px;line-height:1.5}
   .dcard .facts{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px}
-  .dcard .fact{font:500 11.5px Inter;color:var(--ink-faint)}
-  .dcard .fact b{display:block;font:700 14px 'Bricolage Grotesque';color:var(--ink)}
-  .dcard .go{font:600 12px Inter;color:var(--accent);margin-top:12px}
+  .dcard .fact{font:500 11.5px Hanken Grotesk;color:var(--ink-faint)}
+  .dcard .fact b{display:block;font:700 14px 'Hanken Grotesk';color:var(--ink)}
+  .dcard .go{font:600 12px Hanken Grotesk;color:var(--accent);margin-top:12px}
 
   .tourlist{display:flex;flex-direction:column;gap:8px}
   .touritem{border:1px solid var(--line);border-radius:11px;background:var(--paper-2);padding:11px 14px}
-  .touritem .tw{font:600 11.5px Inter;color:var(--accent)}
-  .touritem .tn{font:700 14px 'Bricolage Grotesque';color:var(--ink);margin-top:2px}
+  .touritem .tw{font:600 11.5px Hanken Grotesk;color:var(--accent)}
+  .touritem .tn{font:700 14px 'Hanken Grotesk';color:var(--ink);margin-top:2px}
 
   .linklist{display:flex;flex-direction:column;gap:8px}
   .linkitem{display:flex;align-items:center;gap:10px;padding:12px 15px;border:1px solid var(--line);border-radius:11px;background:var(--paper-2);text-decoration:none}
   .linkitem:hover{border-color:var(--accent)}
-  .linkitem .ln{font:600 13px Inter;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .linkitem .lm{margin-left:auto;font:500 11.5px Inter;color:var(--ink-faint);white-space:nowrap}
+  .linkitem .ln{font:600 13px Hanken Grotesk;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .linkitem .lm{margin-left:auto;font:500 11.5px Hanken Grotesk;color:var(--ink-faint);white-space:nowrap}
   .linkitem svg{flex:none;color:var(--accent)}
 
   .advisor{margin-top:18px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:12px;background:var(--paper-2);padding:14px 17px}
-  .advisor .adv-l{font:600 10px Inter;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-faint)}
-  .advisor .adv-nm{font:700 16px 'Bricolage Grotesque';color:var(--ink);margin-top:3px}
-  .advisor .adv-mail{display:inline-block;font:600 13px Inter;color:var(--accent);text-decoration:none;margin-top:2px}
+  .advisor .adv-l{font:600 10px Hanken Grotesk;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-faint)}
+  .advisor .adv-nm{font:700 16px 'Hanken Grotesk';color:var(--ink);margin-top:3px}
+  .advisor .adv-mail{display:inline-block;font:600 13px Hanken Grotesk;color:var(--accent);text-decoration:none;margin-top:2px}
   .advisor .adv-mail:hover{text-decoration:underline}
-  .advisor .adv-sub{font:400 12px Inter;color:var(--ink-faint);margin-top:4px}
+  .advisor .adv-sub{font:400 12px Hanken Grotesk;color:var(--ink-faint);margin-top:4px}
 
-  .pt-disc{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);font:400 11px Inter;color:var(--ink-faint);line-height:1.5}
-  .pt-load{font:500 13px Inter;color:var(--ink-faint);padding:60px 0;text-align:center}
+  .pt-disc{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);font:400 11px Hanken Grotesk;color:var(--ink-faint);line-height:1.5}
+  .pt-load{font:500 13px Hanken Grotesk;color:var(--ink-faint);padding:60px 0;text-align:center}
 
   /* auth screens */
   #gate{position:fixed;inset:0;z-index:3000;display:flex;align-items:center;justify-content:center;background:var(--paper);padding:20px}
   .gate-card{width:min(400px,100%);background:var(--paper-2);border:1px solid var(--line);border-radius:18px;padding:30px 28px;box-shadow:var(--shadow)}
-  .gate-logo{font:800 24px 'Bricolage Grotesque';color:var(--ink)}
+  .gate-logo{font:800 24px 'Hanken Grotesk';color:var(--ink)}
   .gate-logo .dot{color:var(--accent)}
-  .gate-by{font:500 12px Inter;color:var(--ink-faint);margin-top:4px}
-  .gate-card h1{font:700 17px 'Bricolage Grotesque';color:var(--ink);margin:22px 0 5px}
-  .gate-card p{font:400 12.5px Inter;color:var(--ink-soft);margin:0 0 16px;line-height:1.55}
-  .gate-card label{font:600 11px Inter;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-faint);display:block;margin:12px 0 6px}
-  .gate-card input{width:100%;font:500 15px Inter;padding:11px 13px;border:1px solid var(--line-2);border-radius:10px;background:var(--paper)}
+  .gate-by{font:500 12px Hanken Grotesk;color:var(--ink-faint);margin-top:4px}
+  .gate-card h1{font:700 17px 'Hanken Grotesk';color:var(--ink);margin:22px 0 5px}
+  .gate-card p{font:400 12.5px Hanken Grotesk;color:var(--ink-soft);margin:0 0 16px;line-height:1.55}
+  .gate-card label{font:600 11px Hanken Grotesk;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-faint);display:block;margin:12px 0 6px}
+  .gate-card input{width:100%;font:500 15px Hanken Grotesk;padding:11px 13px;border:1px solid var(--line-2);border-radius:10px;background:var(--paper)}
   .gate-card input:focus{outline:none;border-color:var(--accent)}
-  .gate-card button.pri{width:100%;font:600 14px Inter;color:#fff;background:var(--building);border:0;border-radius:10px;padding:12px;cursor:pointer;margin-top:16px}
+  .gate-card button.pri{width:100%;font:600 14px Hanken Grotesk;color:#fff;background:var(--accent);border:0;border-radius:10px;padding:12px;cursor:pointer;margin-top:16px}
   .gate-card button.pri:disabled{opacity:.6;cursor:default}
-  .gate-err{font:500 12.5px Inter;color:#C2453F;margin-top:10px;min-height:16px}
-  .gate-ok{font:500 12.5px Inter;color:#2E7D4F;margin-top:10px;min-height:16px}
-  .gate-alt{font:500 12px Inter;color:var(--ink-soft);margin-top:14px;text-align:center}
+  .gate-err{font:500 12.5px Hanken Grotesk;color:#C2453F;margin-top:10px;min-height:16px}
+  .gate-ok{font:500 12.5px Hanken Grotesk;color:#2E7D4F;margin-top:10px;min-height:16px}
+  .gate-alt{font:500 12px Hanken Grotesk;color:var(--ink-soft);margin-top:14px;text-align:center}
   .gate-alt a{color:var(--accent);cursor:pointer;text-decoration:none}
 
   @media (max-width:600px){
@@ -267,7 +267,7 @@
       try{ lastSeen=Number(localStorage.getItem('vantage_portal_seen'))||0; localStorage.setItem('vantage_portal_seen', String(Date.now())); }catch(e){}
     }
     function isNew(iso){ return lastSeen>0 && iso && new Date(iso).getTime()>lastSeen; }
-    var newBadge='<span style="font:700 9px Inter;text-transform:uppercase;letter-spacing:.06em;color:#fff;background:var(--accent);border-radius:5px;padding:2px 6px;margin-left:7px;vertical-align:2px">New</span>';
+    var newBadge='<span style="font:700 9px Hanken Grotesk;text-transform:uppercase;letter-spacing:.06em;color:#fff;background:var(--accent);border-radius:5px;padding:2px 6px;margin-left:7px;vertical-align:2px">New</span>';
     $('ptUser').innerHTML=(data.user&&data.user.email?'<b>'+esc(data.user.email)+'</b>':'')
       +'<button class="pt-out" id="ptOut">Sign out</button>';
     $('ptOut').addEventListener('click',function(){

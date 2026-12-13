@@ -93,7 +93,7 @@
     s.id = STYLE_ID;
     s.textContent =
       ".pe-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}" +
-      ".pe-chip{font:500 11.5px Inter,system-ui,sans-serif;color:var(--ink,#1A2230);" +
+      ".pe-chip{font:500 11.5px Hanken Grotesk,system-ui,sans-serif;color:var(--ink,#14171C);" +
       "background:var(--paper,#fff);border:1px solid var(--line,#e5e2db);" +
       "border-radius:7px;padding:3px 8px;white-space:nowrap}" +
       ".pe-chip i{font-style:normal;font-weight:600;font-size:9.5px;text-transform:uppercase;" +

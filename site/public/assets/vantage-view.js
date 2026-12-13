@@ -21,7 +21,7 @@ window.VV = (function () {
   "use strict";
 
   // ---- state ----------------------------------------------------------------
-  var BUILDINGS = [], CATEGORIES = [], COLOR = { building: "#1B2A4A" }, weights = {};
+  var BUILDINGS = [], CATEGORIES = [], COLOR = { building: "#16191F" }, weights = {};
   var IND = {}, IORDER = [];
   var RADIUS = 1200;                       // meters considered "walkable"
   var DEFAULT_WEIGHT = 3;
@@ -62,9 +62,9 @@ window.VV = (function () {
   // ---- data + scoring -------------------------------------------------------
   function buildCategories(list) {
     CATEGORIES = ((list && list.length) ? list : DEFAULT_CATEGORIES).map(function (c) {
-      return { key: c.key, label: c.label || c.key, color: c.color || "#8A93A0", weighted: !!c.weighted };
+      return { key: c.key, label: c.label || c.key, color: c.color || "#6B7480", weighted: !!c.weighted };
     });
-    COLOR = { building: "#1B2A4A" };
+    COLOR = { building: "#16191F" };
     CATEGORIES.forEach(function (c) { COLOR[c.key] = c.color; });
     weights = {};
     CATEGORIES.forEach(function (c) { if (c.weighted) weights[c.key] = DEFAULT_WEIGHT; });
@@ -75,7 +75,7 @@ window.VV = (function () {
     IND = {}; var n = IORDER.length || 1;
     IORDER.forEach(function (name, i) { IND[name] = { label: name, color: indColor(i, n) }; });
   }
-  function indOf(k) { return IND[k] || { label: k, color: "#8A93A0" }; }
+  function indOf(k) { return IND[k] || { label: k, color: "#6B7480" }; }
 
   function computeAmenities() {
     BUILDINGS.forEach(function (b) {
@@ -113,7 +113,7 @@ window.VV = (function () {
     return L.divIcon({ html: '<div class="cmcluster" style="width:' + size + 'px;height:' + size + 'px">' + n + "</div>", className: "", iconSize: [size, size] });
   }
   function buildingIcon(rank) {
-    return L.divIcon({ className: "", html: '<div style="width:30px;height:30px;border-radius:50%;background:' + COLOR.building + ';color:#fff;display:flex;align-items:center;justify-content:center;font:700 14px Bricolage Grotesque,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.3);border:2px solid #fff">' + (rank || "") + "</div>", iconSize: [30, 30], iconAnchor: [15, 15] });
+    return L.divIcon({ className: "", html: '<div style="width:30px;height:30px;border-radius:50%;background:' + COLOR.building + ';color:#fff;display:flex;align-items:center;justify-content:center;font:700 14px Hanken Grotesk,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.3);border:2px solid #fff">' + (rank || "") + "</div>", iconSize: [30, 30], iconAnchor: [15, 15] });
   }
 
   // ---- detail map -----------------------------------------------------------

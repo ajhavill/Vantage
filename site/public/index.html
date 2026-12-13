@@ -6,7 +6,7 @@
 <title>Vantage — Santa Monica office portfolio</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
 <link rel="stylesheet" href="assets/vantage.css"/>
@@ -16,20 +16,20 @@
   @media print{
     body{background:#fff}
     body > *{display:none !important}
-    #qPrintDoc{display:block !important;font-family:Arial,Helvetica,sans-serif;color:#1A2230}
+    #qPrintDoc{display:block !important;font-family:Arial,Helvetica,sans-serif;color:#14171C}
     @page{margin:15mm}
-    #qPrintDoc .pdq-head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #1A2230;padding-bottom:8px}
+    #qPrintDoc .pdq-head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #14171C;padding-bottom:8px}
     #qPrintDoc .pdq-head .logo{font:800 20px Arial,sans-serif}
-    #qPrintDoc .pdq-head .logo span{color:#2D6E7E}
-    #qPrintDoc .pdq-head .meta{font-size:12px;color:#55606F}
+    #qPrintDoc .pdq-head .logo span{color:#1F4FD8}
+    #qPrintDoc .pdq-head .meta{font-size:12px;color:#4E5661}
     #qPrintDoc h1{font-size:20px;margin:14px 0 2px}
-    #qPrintDoc h2{font-size:15px;margin:22px 0 6px;border-bottom:1px solid #D2CCBF;padding-bottom:4px}
-    #qPrintDoc .qa-sec{font-weight:700;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:#2D6E7E;margin:14px 0 4px}
+    #qPrintDoc h2{font-size:15px;margin:22px 0 6px;border-bottom:1px solid #D5D9DE;padding-bottom:4px}
+    #qPrintDoc .qa-sec{font-weight:700;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:#1F4FD8;margin:14px 0 4px}
     #qPrintDoc .qa-row{display:flex;gap:14px;padding:3px 0;font-size:12px;border-bottom:1px solid #eee}
-    #qPrintDoc .qa-l{flex:0 0 175px;color:#55606F}
+    #qPrintDoc .qa-l{flex:0 0 175px;color:#4E5661}
     #qPrintDoc .qa-v{flex:1}
     #qPrintDoc .pdq-m{font-size:12px;padding:4px 0;line-height:1.4}
-    #qPrintDoc .pdq-foot{margin-top:18px;font-size:10px;color:#8A93A0}
+    #qPrintDoc .pdq-foot{margin-top:18px;font-size:10px;color:#6B7480}
   }
 </style>
 </head>
@@ -111,35 +111,35 @@
 
 <!-- Filters-rail additions (live filters + client requirements) — mfx- prefixed, Market map only -->
 <style>
-  .mfx-badge{font:700 10px Inter;color:#fff;background:var(--accent,#2d6e7e);border-radius:9px;padding:2px 7px;white-space:nowrap}
-  .mfx-showing{font:500 11.5px Inter;color:var(--ink-soft,#55606f);padding:2px 0 0}
-  .mfx-showing b{color:var(--ink,#1a2230)}
-  .mfx-hint{font:400 10.5px Inter;color:var(--ink-faint,#8a92a0);line-height:1.45;padding:2px 0 4px;border-bottom:1px solid var(--line,#e7e3d9)}
-  .mfx-div{font:700 10.5px Inter;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-faint,#8a92a0);padding:10px 0 0;margin-top:4px;border-top:1px solid var(--line,#e7e3d9);display:flex;align-items:center;gap:7px}
-  .mfx-live{font:600 9px Inter;letter-spacing:.05em;color:#1d6e46;background:#e2f3e9;border:1px solid #bfe3cd;border-radius:6px;padding:2px 6px}
-  .mfx-sel,.mfx-date{width:100%;font:500 12px Inter;color:var(--ink,#1a2230);background:var(--paper,#fff);border:1px solid var(--line-2,#d8d3c7);border-radius:8px;padding:7px 8px}
-  .mfx-sel:focus,.mfx-date:focus{outline:none;border-color:var(--accent,#2d6e7e)}
+  .mfx-badge{font:700 10px Hanken Grotesk;color:#fff;background:var(--accent,#1F4FD8);border-radius:9px;padding:2px 7px;white-space:nowrap}
+  .mfx-showing{font:500 11.5px Hanken Grotesk;color:var(--ink-soft,#4E5661);padding:2px 0 0}
+  .mfx-showing b{color:var(--ink,#14171C)}
+  .mfx-hint{font:400 10.5px Hanken Grotesk;color:var(--ink-faint,#6B7480);line-height:1.45;padding:2px 0 4px;border-bottom:1px solid var(--line,#EBEDF0)}
+  .mfx-div{font:700 10.5px Hanken Grotesk;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-faint,#6B7480);padding:10px 0 0;margin-top:4px;border-top:1px solid var(--line,#EBEDF0);display:flex;align-items:center;gap:7px}
+  .mfx-live{font:600 9px Hanken Grotesk;letter-spacing:.05em;color:#1d6e46;background:#e2f3e9;border:1px solid #bfe3cd;border-radius:6px;padding:2px 6px}
+  .mfx-sel,.mfx-date{width:100%;font:500 12px Hanken Grotesk;color:var(--ink,#14171C);background:var(--paper,#fff);border:1px solid var(--line-2,#D5D9DE);border-radius:8px;padding:7px 8px}
+  .mfx-sel:focus,.mfx-date:focus{outline:none;border-color:var(--accent,#1F4FD8)}
   .mfx-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
   .mfx-btns .mf-btn{padding:6px 9px;font-size:11.5px}
-  .mfx-chip{display:flex;align-items:center;gap:6px;font:600 11.5px Inter;color:var(--accent,#2d6e7e);background:var(--paper,#fff);border:1px solid var(--accent,#2d6e7e);border-radius:9px;padding:6px 8px}
+  .mfx-chip{display:flex;align-items:center;gap:6px;font:600 11.5px Hanken Grotesk;color:var(--accent,#1F4FD8);background:var(--paper,#fff);border:1px solid var(--accent,#1F4FD8);border-radius:9px;padding:6px 8px}
   .mfx-chip-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .mfx-chipx{font-size:12px;background:none;border:0;color:var(--ink-faint,#8a92a0);cursor:pointer;line-height:1;padding:2px;flex:none}
+  .mfx-chipx{font-size:12px;background:none;border:0;color:var(--ink-faint,#6B7480);cursor:pointer;line-height:1;padding:2px;flex:none}
   .mfx-chipx:hover{color:#b3402a}
-  .mfx-flash{font:600 11px Inter;color:#1d6e46;padding:5px 0 0}
-  .mfx-err{font:500 11px Inter;color:#b3402a;padding:5px 0 0;line-height:1.4}
-  .mfx-menu{margin-top:7px;border:1px solid var(--line-2,#d8d3c7);border-radius:9px;background:var(--paper,#fff);max-height:220px;overflow-y:auto}
-  .mfx-empty{font:400 11.5px Inter;color:var(--ink-faint,#8a92a0);padding:10px;text-align:center}
-  .mfx-item{display:flex;align-items:center;gap:6px;padding:7px 9px;cursor:pointer;border-bottom:1px solid var(--line,#e7e3d9)}
+  .mfx-flash{font:600 11px Hanken Grotesk;color:#1d6e46;padding:5px 0 0}
+  .mfx-err{font:500 11px Hanken Grotesk;color:#b3402a;padding:5px 0 0;line-height:1.4}
+  .mfx-menu{margin-top:7px;border:1px solid var(--line-2,#D5D9DE);border-radius:9px;background:var(--paper,#fff);max-height:220px;overflow-y:auto}
+  .mfx-empty{font:400 11.5px Hanken Grotesk;color:var(--ink-faint,#6B7480);padding:10px;text-align:center}
+  .mfx-item{display:flex;align-items:center;gap:6px;padding:7px 9px;cursor:pointer;border-bottom:1px solid var(--line,#EBEDF0)}
   .mfx-item:last-child{border-bottom:0}
-  .mfx-item:hover{background:var(--paper-2,#fbf9f4)}
+  .mfx-item:hover{background:var(--paper-2,#FAFBFC)}
   .mfx-item-t{flex:1;min-width:0}
-  .mfx-item-n{font:600 11.5px Inter;color:var(--ink,#1a2230);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .mfx-item-d{font:500 10.5px Inter;color:var(--ink-faint,#8a92a0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .mfx-del{font-size:11px;background:none;border:0;color:var(--ink-faint,#8a92a0);cursor:pointer;line-height:1;padding:3px;flex:none}
+  .mfx-item-n{font:600 11.5px Hanken Grotesk;color:var(--ink,#14171C);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mfx-item-d{font:500 10.5px Hanken Grotesk;color:var(--ink-faint,#6B7480);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mfx-del{font-size:11px;background:none;border:0;color:var(--ink-faint,#6B7480);cursor:pointer;line-height:1;padding:3px;flex:none}
   .mfx-del:hover{color:#b3402a}
-  .mfx-dlg{margin-top:7px;border:1px solid var(--line-2,#d8d3c7);border-radius:9px;background:var(--paper,#fff);padding:8px;display:flex;flex-direction:column;gap:6px}
-  .mfx-name{width:100%;font:500 12px Inter;color:var(--ink,#1a2230);background:var(--paper-2,#fbf9f4);border:1px solid var(--line-2,#d8d3c7);border-radius:8px;padding:7px 8px}
-  .mfx-name:focus{outline:none;border-color:var(--accent,#2d6e7e)}
+  .mfx-dlg{margin-top:7px;border:1px solid var(--line-2,#D5D9DE);border-radius:9px;background:var(--paper,#fff);padding:8px;display:flex;flex-direction:column;gap:6px}
+  .mfx-name{width:100%;font:500 12px Hanken Grotesk;color:var(--ink,#14171C);background:var(--paper-2,#FAFBFC);border:1px solid var(--line-2,#D5D9DE);border-radius:8px;padding:7px 8px}
+  .mfx-name:focus{outline:none;border-color:var(--accent,#1F4FD8)}
 </style>
 
 <!-- PORTFOLIO VIEW (map-first market explorer with a scrollable filter rail) -->
@@ -285,7 +285,7 @@
       <div class="r-tot" id="cRTot"></div>
       <div class="cmix"><h3 class="display">Tenant mix</h3><div id="cMixBox"></div></div>
       <div class="tlist"><h3 class="display">On the tenant roster</h3><div id="cTBox"></div></div>
-      <div style="margin-top:14px"><button id="cOpenDetail" style="font:600 12.5px Inter;color:var(--accent);background:none;border:0;cursor:pointer;padding:0">Open this building in detail →</button></div>
+      <div style="margin-top:14px"><button id="cOpenDetail" style="font:600 12.5px Hanken Grotesk;color:var(--accent);background:none;border:0;cursor:pointer;padding:0">Open this building in detail →</button></div>
     </aside>
   </div>
 </section>
@@ -447,15 +447,15 @@
   // bar (decision driver);  weighted:false -> map pin + filter toggle + count.
   var DEFAULT_CATEGORIES=[{"key":"coffee","label":"Coffee","color":"#A56B3D","weighted":true},{"key":"dining","label":"Dining","color":"#C9543F","weighted":true},{"key":"fitness","label":"Fitness","color":"#3F8F6B","weighted":true},{"key":"grocery","label":"Grocery","color":"#1FA08C","weighted":true},{"key":"transit","label":"Transit","color":"#3B6FB0","weighted":true},{"key":"errands","label":"Pharmacy & errands","color":"#8A5BB5","weighted":false},{"key":"bars","label":"Bars & nightlife","color":"#C0407A","weighted":false},{"key":"hotels","label":"Hotels","color":"#D69A2A","weighted":false},{"key":"parks","label":"Parks & beach","color":"#2F8FA8","weighted":false},{"key":"parking","label":"Parking & EV","color":"#5A6B7B","weighted":false}];
   var CATEGORIES=DEFAULT_CATEGORIES.slice();
-  var COLOR={building:"#1B2A4A"};
+  var COLOR={building:"#16191F"};
   var DEFAULT_WEIGHT=3;
   var weights={};
   function weightedCats(){ return CATEGORIES.filter(function(c){return c.weighted;}); }
   function buildCategories(list){
     CATEGORIES=((list&&list.length)?list:DEFAULT_CATEGORIES).map(function(c){
-      return {key:c.key, label:c.label||c.key, color:c.color||'#8A93A0', weighted:!!c.weighted};
+      return {key:c.key, label:c.label||c.key, color:c.color||'#6B7480', weighted:!!c.weighted};
     });
-    COLOR={building:"#1B2A4A"};
+    COLOR={building:"#16191F"};
     CATEGORIES.forEach(function(c){ COLOR[c.key]=c.color; });
     weights={};
     CATEGORIES.forEach(function(c){ if(c.weighted) weights[c.key]=DEFAULT_WEIGHT; });
@@ -504,7 +504,7 @@
     IND={}; var n=IORDER.length;
     IORDER.forEach(function(name,i){ IND[name]={label:name,color:indColor(i,n)}; });
   }
-  function indOf(k){ return IND[k] || {label:k,color:'#8A93A0'}; }
+  function indOf(k){ return IND[k] || {label:k,color:'#6B7480'}; }
   var ROSTERS={"watergarden":[["Vellum Health","Healthcare"],["Coastline Capital","Finance"],["Brightwork Software","Technology/software"],["Harbor & Oak","Manufacturing"],["Meridian Analytics","Technology/software"],["Pacific Reserve Advisors","Finance"],["Lumen Wellness Co.","Healthcare"],["Tidewater Labs","Technology/software"],["Northstar Goods","Manufacturing"],["Cardinal Creative","Professional services"],["Atlas Ventures","Finance"]],"clocktower":[["Promenade Pictures","Media"],["Third Street Media","Media"],["Beacon Advertising","Professional services"],["Civic Square Partners","Finance"],["Marquee Talent Group","Media"],["Ocean Ave Capital","Finance"],["Highline Agency","Professional services"],["Bluebird Brand Studio","Professional services"],["Lantern Films","Media"],["Pier Public Relations","Professional services"],["Vanguard Wealth","Finance"]],"smbp":[["Sunset Park Software","Technology/software"],["Greenline Apps","Technology/software"],["Cove Consumer Co.","Manufacturing"],["Driftwood Brands","Manufacturing"],["Pixel & Pine","Professional services"],["Orbit Robotics","Hardware technology"],["Ocean Park Outfitters","Manufacturing"],["Bramble Foods","Manufacturing"],["Foundry Digital","Professional services"],["Sandbar Systems","Technology/software"],["Halcyon Health","Healthcare"],["Mainstay Marketing","Professional services"]],"lantana":[["Bergamot Studios","Media"],["Exposition Pictures","Media"],["Atelier Creative","Professional services"],["Frame 24 Productions","Media"],["Gallery Row Agency","Professional services"],["Spectrum Post","Media"],["Canvas & Co.","Professional services"],["Mod Type Studio","Professional services"],["Daylight Media","Media"],["Loom Wellness","Healthcare"]],"b-100-wilshire-blvd":[["Cobalt Hardware","Hardware technology"],["Verde Advisory","Professional services"],["Bayfront Partners","Finance"],["Granite Wellness","Healthcare"],["Vector Hardware","Hardware technology"],["Meridian Brands","Manufacturing"],["Lumina Pictures","Media"],["Halcyon Cloud","Technology/software"],["Atlas Studios","Media"]],"wilshire-palisades":[["Foundry Bio","Healthcare"],["Vista Devices","Hardware technology"],["Onyx R&D Labs","Research & development"],["Ardent Pictures","Media"],["Driftline Robotics","Hardware technology"],["Northpoint Robotics","Hardware technology"],["Westwood Brands","Manufacturing"],["Northpoint Group","Professional services"],["Meridian Law Group","Legal"],["Crescent Robotics","Hardware technology"],["Foundry Productions","Entertainment"]],"b-401-wilshire-blvd":[["Cedar LLP","Legal"],["Beacon Talent","Entertainment"],["Cobalt LLP","Legal"],["Meridian Partners","Professional services"],["Cedar Works","Manufacturing"],["Halcyon Consulting","Professional services"],["Crescent Studios","Media"],["Cypress Consulting","Professional services"],["Noble Goods","Manufacturing"],["Northpoint Supply","Manufacturing"]],"b-233-wilshire-blvd":[["Summit R&D Labs","Research & development"],["Anchor Content","Media"],["Verde Legal","Legal"],["Lark Devices","Hardware technology"],["Tidal Devices","Hardware technology"],["Westwood Records","Entertainment"],["Atlas Wealth","Finance"],["Driftline Supply","Manufacturing"],["Meridian Cloud","Technology/software"],["Solstice Systems","Technology/software"],["Verde Sciences","Research & development"]],"b-520-broadway":[["Noble Bio","Healthcare"],["Quill Partners","Finance"],["Cypress Legal","Legal"],["Vista Group","Professional services"],["Cobalt LLP","Legal"],["Westwood Content","Media"],["Foundry Robotics","Hardware technology"],["Onyx Advisory","Professional services"],["Sequoia Post","Media"],["Bayfront Hardware","Hardware technology"]],"b-312-arizona-ave":[["Halcyon Devices","Hardware technology"],["Beacon Sciences","Research & development"],["Driftline Research","Research & development"],["Solstice Instruments","Hardware technology"],["Vector Content","Media"],["Northpoint Media","Media"],["Quill Hardware","Hardware technology"],["Solstice Entertainment","Entertainment"]],"b-730-arizona-ave":[["Marlin Works","Manufacturing"],["Pioneer Hardware","Hardware technology"],["Harbor Goods","Manufacturing"],["Verde Post","Media"],["Cobalt Robotics","Hardware technology"],["Verde Wellness","Healthcare"],["Northpoint Brands","Manufacturing"],["Pacific Consulting","Professional services"]],"b-201-santa-monica-blvd":[["Verde Goods","Manufacturing"],["Sequoia Analytics","Technology/software"],["Solstice Content","Media"],["Noble Advisors","Finance"],["Beacon Post","Media"],["Summit Partners","Professional services"],["Kestrel Labs","Technology/software"],["Bayfront Productions","Entertainment"],["Vector Wellness","Healthcare"]],"b-1333-2nd-st":[["Beacon Advisory","Professional services"],["Beacon Advisors","Finance"],["Onyx Productions","Entertainment"],["Driftline Capital","Finance"],["Noble Health","Healthcare"],["Cobalt Systems","Technology/software"],["Northpoint Health","Healthcare"],["Granite Media","Media"],["Harbor Wellness","Healthcare"],["Cypress Bio","Healthcare"],["Crescent LLP","Legal"]],"b-1640-5th-st":[["Northpoint Bio","Healthcare"],["Kestrel Supply","Manufacturing"],["Noble Sciences","Research & development"],["Granite Consulting","Professional services"],["Bright Hardware","Hardware technology"],["Tidal Content","Media"],["Noble Instruments","Hardware technology"],["Harbor Robotics","Hardware technology"],["Tidal Health","Healthcare"],["Verde Capital","Finance"]],"b-1250-6th-st":[["Kestrel Bio","Healthcare"],["Beacon Productions","Entertainment"],["Cypress Cloud","Technology/software"],["Bayfront Advisors","Finance"],["Harbor Robotics","Hardware technology"],["Lark Wellness","Healthcare"],["Cobalt Research","Research & development"],["Crescent Labs","Technology/software"],["Westwood Systems","Technology/software"]],"colorado-center":[["Solstice Law Group","Legal"],["Kestrel Robotics","Hardware technology"],["Cedar Bio","Healthcare"],["Cobalt Studios","Media"],["Anchor Hardware","Hardware technology"],["Meridian Works","Manufacturing"],["Sequoia Studios","Media"],["Granite Wealth","Finance"],["Sequoia Entertainment","Entertainment"],["Anchor Group","Professional services"]],"b-2425-olympic-blvd":[["Cobalt Goods","Manufacturing"],["Beacon Partners","Professional services"],["Lark Instruments","Hardware technology"],["Lark Supply","Manufacturing"],["Vista Devices","Hardware technology"],["Harbor Hardware","Hardware technology"],["Sequoia Partners","Professional services"],["Lark Talent","Entertainment"],["Westwood Content","Media"]],"b-2450-colorado-ave":[["Cypress Analytics","Technology/software"],["Beacon R&D Labs","Research & development"],["Vista Advisors","Finance"],["Onyx Hardware","Hardware technology"],["Quill Consulting","Professional services"],["Aria Law Group","Legal"],["Vector Legal","Legal"]],"b-1640-cloverfield-blvd":[["Anchor Capital","Finance"],["Aria Wellness","Healthcare"],["Pacific Research","Research & development"],["Crescent Advisory","Professional services"],["Aria Instruments","Hardware technology"],["Lark Entertainment","Entertainment"]],"the-pen-factory":[["Granite Research","Research & development"],["Onyx Instruments","Hardware technology"],["Verde Bio","Healthcare"],["Bright R&D Labs","Research & development"],["Lumina Ventures","Finance"],["Marlin Talent","Entertainment"],["Lumina Partners","Professional services"]],"b-3025-olympic-blvd":[["Lumina Capital","Finance"],["Foundry Legal","Legal"],["Foundry Goods","Manufacturing"],["Northpoint Wealth","Finance"],["Summit Sciences","Research & development"],["Verde Capital","Finance"],["Foundry Group","Professional services"],["Vista Research","Research & development"],["Vista Hardware","Hardware technology"],["Ardent Content","Media"]],"b-3000-olympic-blvd":[["Halcyon Group","Professional services"],["Quill Partners","Finance"],["Solstice Hardware","Hardware technology"],["Kestrel LLP","Legal"],["Beacon Devices","Hardware technology"],["Verde Works","Manufacturing"],["Verde Bio","Healthcare"],["Solstice Care","Healthcare"],["Vector Instruments","Hardware technology"]],"b-2912-colorado-ave":[["Vector Sciences","Research & development"],["Halcyon Capital","Finance"],["Tidal Advisory","Professional services"],["Solstice Hardware","Hardware technology"],["Cedar Post","Media"],["Crescent Advisory","Professional services"]],"b-2834-colorado-ave":[["Cobalt R&D Labs","Research & development"],["Foundry Studios","Media"],["Meridian Cloud","Technology/software"],["Quill Labs","Technology/software"],["Crescent Productions","Entertainment"],["Cedar Talent","Entertainment"],["Verde Cloud","Technology/software"],["Ardent Goods","Manufacturing"]],"b-3401-exposition-blvd":[["Noble Entertainment","Entertainment"],["Driftline Talent","Entertainment"],["Lumina Studios","Media"],["Cobalt Research","Research & development"],["Bayfront Sciences","Research & development"],["Tidal Pictures","Media"]],"b-3110-main-st":[["Pacific Sciences","Research & development"],["Ardent Systems","Technology/software"],["Foundry Instruments","Hardware technology"],["Cypress Content","Media"],["Westwood Research","Research & development"],["Bright LLP","Legal"],["Foundry Research","Research & development"],["Harbor Pictures","Media"],["Halcyon Works","Manufacturing"],["Harbor Sciences","Research & development"],["Tidal Analytics","Technology/software"]],"b-2629-main-st":[["Solstice Productions","Entertainment"],["Foundry Goods","Manufacturing"],["Aria Consulting","Professional services"],["Crescent Law Group","Legal"],["Kestrel Works","Manufacturing"],["Onyx Studios","Media"],["Meridian Research","Research & development"],["Aria Health","Healthcare"],["Quill R&D Labs","Research & development"],["Cedar Studios","Media"],["Halcyon Entertainment","Entertainment"]],"b-3000-ocean-park-blvd":[["Quill Pictures","Media"],["Beacon AI","Technology/software"],["Kestrel Consulting","Professional services"],["Crescent Cloud","Technology/software"],["Harbor R&D Labs","Research & development"],["Foundry Health","Healthcare"],["Bayfront Records","Entertainment"],["Beacon Robotics","Hardware technology"]],"b-2701-ocean-park-blvd":[["Foundry Hardware","Hardware technology"],["Bright Wellness","Healthcare"],["Bright Bio","Healthcare"],["Tidal Entertainment","Entertainment"],["Marlin Partners","Finance"],["Westwood Goods","Manufacturing"],["Kestrel Instruments","Hardware technology"],["Cypress Systems","Technology/software"],["Verde Productions","Entertainment"]],"b-3415-ocean-park-blvd":[["Quill Health","Healthcare"],["Foundry Partners","Finance"],["Tidal Works","Manufacturing"],["Atlas Analytics","Technology/software"],["Atlas Studios","Media"],["Lumina Labs","Technology/software"],["Crescent Legal","Legal"],["Cedar Wellness","Healthcare"]],"b-2730-wilshire-blvd":[["Foundry Hardware","Hardware technology"],["Cypress R&D Labs","Research & development"],["Onyx Wealth","Finance"],["Kestrel Entertainment","Entertainment"],["Meridian Research","Research & development"],["Marlin Analytics","Technology/software"],["Tidal Partners","Finance"],["Crescent LLP","Legal"],["Pacific Capital","Finance"],["Granite Analytics","Technology/software"],["Solstice Consulting","Professional services"]],"b-3130-wilshire-blvd":[["Kestrel Instruments","Hardware technology"],["Cypress Post","Media"],["Lumina Advisory","Professional services"],["Northpoint Wealth","Finance"],["Pacific Analytics","Technology/software"],["Vista Instruments","Hardware technology"],["Verde Post","Media"],["Pioneer AI","Technology/software"]],"b-1454-4th-st":[["Bayfront AI","Technology/software"],["Driftline Software","Technology/software"],["Halcyon Analytics","Technology/software"],["Verde Legal","Legal"],["Westwood Health","Healthcare"],["Westwood Devices","Hardware technology"]],"b-429-santa-monica-blvd":[["Beacon Sciences","Research & development"],["Lark Care","Healthcare"],["Foundry Health","Healthcare"],["Cobalt Wealth","Finance"],["Cedar Sciences","Research & development"],["Lumina Law Group","Legal"],["Summit Works","Manufacturing"]]};
   // Real rosters, keyed by building id, harvested from completed Directory
   // Scans (BD → Directory Scan). Same [[name, industry], ...] shape as ROSTERS.
@@ -764,7 +764,7 @@
     list.forEach(function(b){
       var m=L.marker([b.lat,b.lng],{icon:mktMarkerIcon(b)});
       m.bindPopup('<div class="pop-nm">'+cmEsc(b.name)+'</div><div class="pop-sub">'+cmEsc(b.submarket)+' · Class '+bClass(b)+' · '+cmEsc(b.rent||'')+'</div>');
-      m.on('popupopen',function(e){ var el=e.popup.getElement().querySelector('.leaflet-popup-content'); var a=document.createElement('button'); a.textContent='Open building →'; a.style.cssText='margin-top:7px;font:600 12px Inter;color:#2D6E7E;background:none;border:0;cursor:pointer;padding:0'; a.onclick=function(){openDetail(b.id)}; el.appendChild(a); });
+      m.on('popupopen',function(e){ var el=e.popup.getElement().querySelector('.leaflet-popup-content'); var a=document.createElement('button'); a.textContent='Open building →'; a.style.cssText='margin-top:7px;font:600 12px Hanken Grotesk;color:#1F4FD8;background:none;border:0;cursor:pointer;padding:0'; a.onclick=function(){openDetail(b.id)}; el.appendChild(a); });
       mktCluster.addLayer(m); grp.push([b.lat,b.lng]);
     });
     if(fit && grp.length){ try{ overviewMap.fitBounds(grp,{padding:[40,40],maxZoom:15}); }catch(e){} }
@@ -1048,7 +1048,7 @@
   }
 
   function buildingIcon(rank){
-    return L.divIcon({className:'',html:'<div style="width:30px;height:30px;border-radius:50%;background:'+COLOR.building+';color:#fff;display:flex;align-items:center;justify-content:center;font:700 14px Bricolage Grotesque,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.3);border:2px solid #fff">'+(rank||'')+'</div>',iconSize:[30,30],iconAnchor:[15,15]});
+    return L.divIcon({className:'',html:'<div style="width:30px;height:30px;border-radius:50%;background:'+COLOR.building+';color:#fff;display:flex;align-items:center;justify-content:center;font:700 14px Hanken Grotesk,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.3);border:2px solid #fff">'+(rank||'')+'</div>',iconSize:[30,30],iconAnchor:[15,15]});
   }
   function initMarketControls(){
     renderMktFilters(); wireMktFilters(); renderMktSort();
@@ -1075,7 +1075,7 @@
         var el=e.popup.getElement().querySelector('.leaflet-popup-content');
         var a=document.createElement('button');
         a.textContent='Open building →';
-        a.style.cssText='margin-top:7px;font:600 12px Inter;color:#2D6E7E;background:none;border:0;cursor:pointer;padding:0';
+        a.style.cssText='margin-top:7px;font:600 12px Hanken Grotesk;color:#1F4FD8;background:none;border:0;cursor:pointer;padding:0';
         a.onclick=function(){openDetail(b.id)};
         el.appendChild(a);
       });
@@ -1089,7 +1089,7 @@
   function buildSearchIndex(){
     searchIndex=[];
     BUILDINGS.forEach(function(b){
-      searchIndex.push({label:b.name, sub:b.addr, kind:'building', lat:b.lat, lng:b.lng, color:'#1B2A4A', bid:b.id});
+      searchIndex.push({label:b.name, sub:b.addr, kind:'building', lat:b.lat, lng:b.lng, color:'#16191F', bid:b.id});
       (b.amen||[]).forEach(function(a){
         searchIndex.push({label:a[0], sub:(a[5]||a[1])+' · near '+b.name, kind:'amenity', lat:a[2], lng:a[3], color:COLOR[a[1]]||'#888'});
       });
@@ -1100,7 +1100,7 @@
     // replaced them on screen, which is the one thing we're trying to avoid.
     BUILDINGS.forEach(function(b){
       (b.tenants||[]).forEach(function(t){
-        searchIndex.push({label:t[0], sub:(IND[t[1]]?IND[t[1]].label:t[1])+' · in '+b.name, kind:'company', lat:b.lat, lng:b.lng, color:(IND[t[1]]?IND[t[1]].color:'#2D6E7E'), bid:b.id});
+        searchIndex.push({label:t[0], sub:(IND[t[1]]?IND[t[1]].label:t[1])+' · in '+b.name, kind:'company', lat:b.lat, lng:b.lng, color:(IND[t[1]]?IND[t[1]].color:'#1F4FD8'), bid:b.id});
       });
     });
   }
@@ -1395,7 +1395,7 @@
 
     var hl=(typeof highlightCompany==='string')?highlightCompany.toLowerCase():null, hlEl=null;
     document.getElementById('dTenants').innerHTML=(curB.tenants&&curB.tenants.length)?curB.tenants.map(function(t){
-      var ind=IND[t[1]]?IND[t[1]]:{label:t[1],color:'#2D6E7E'};
+      var ind=IND[t[1]]?IND[t[1]]:{label:t[1],color:'#1F4FD8'};
       var on=(hl&&t[0].toLowerCase()===hl)?' tn-hl':'';
       return '<div class="tn'+on+'"><span class="tn-dot" style="background:'+ind.color+'"></span><span class="tn-nm">'+t[0]+'</span><span class="tn-ind">'+ind.label+'</span></div>';
     }).join(''):'<div class="tn-empty">'+(anyVerified()?'You haven’t walked this building yet — scan its directory in BD to fill this in.':'No tenant roster on file yet.')+'</div>';
@@ -2489,7 +2489,7 @@
     var teamN=cmRes.located;
     var html='<div class="pdq-head"><div class="logo">Vantage<span>.</span></div><div class="meta">Team commute analysis'+(dateStr?' · '+dateStr:'')+'</div></div>'+
       '<h1>Team commute</h1>'+
-      '<div style="font-size:12px;color:#55606F;margin-bottom:2px">'+teamN+' teammate'+(teamN>1?'s':'')+' mapped'+(depart?' · departing '+cmEsc(depart):'')+'</div>';
+      '<div style="font-size:12px;color:#4E5661;margin-bottom:2px">'+teamN+' teammate'+(teamN>1?'s':'')+' mapped'+(depart?' · departing '+cmEsc(depart):'')+'</div>';
     if(cur && cur.median!=null){
       var beats=ranked.filter(function(b){return stats[b.id].median<cur.median;}).length;
       html+='<div style="font-size:12px;margin:6px 0">Current office ('+cmEsc(cur.raw)+'): median '+cmFmt(cur.median)+' · '+beats+' of '+ranked.length+' buildings beat it.</div>';
@@ -2609,10 +2609,11 @@
     renderSliders();
     document.getElementById('crumb').innerHTML='Santa Monica · <b>'+BUILDINGS.length+' buildings</b>';
     if(window.L){ initOverview(); }
-    else{ document.getElementById('overviewMap').innerHTML='<div style="padding:20px;font:13px Inter;color:#8A93A0">Map library could not load. Serve this over http (Netlify or a local server) with internet access.</div>'; initMarketControls(); renderMarket(false); }
+    else{ document.getElementById('overviewMap').innerHTML='<div style="padding:20px;font:13px Hanken Grotesk;color:#6B7480">Map library could not load. Serve this over http (Netlify or a local server) with internet access.</div>'; initMarketControls(); renderMarket(false); }
     if(window.showModule) showModule(initialModule());
   }
   // ============ PORTAL NAVIGATION (sidebar modules) ============
+  window.initialModule=initialModule; // the sign-in script (a separate scope) calls this after login
   function initialModule(){ var m=new URLSearchParams(location.search).get('m'); return (['home','market','clients','settings'].indexOf(m)>=0)?m:'home'; }
   // collapsible sidebar — remembers the broker's preference, redraws maps after the width change
   function navRedraw(){ setTimeout(function(){ try{ [overviewMap,detailMap,compMap,commuteMap].forEach(function(mp){ if(mp) mp.invalidateSize(); }); }catch(e){} },210); }
@@ -2867,10 +2868,10 @@
       }).join(''):'<div class="q-empty small">No one has portal access yet — invite them below.</div>';
       box.innerHTML=members
         +'<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">'
-        +'<input id="clPtEmail" type="email" placeholder="their email" style="flex:1.4;min-width:170px;font:500 13px Inter;padding:8px 11px;border:1px solid var(--line-2);border-radius:9px;background:var(--paper)">'
-        +'<input id="clPtName" type="text" placeholder="name (optional)" style="flex:1;min-width:120px;font:500 13px Inter;padding:8px 11px;border:1px solid var(--line-2);border-radius:9px;background:var(--paper)">'
+        +'<input id="clPtEmail" type="email" placeholder="their email" style="flex:1.4;min-width:170px;font:500 13px Hanken Grotesk;padding:8px 11px;border:1px solid var(--line-2);border-radius:9px;background:var(--paper)">'
+        +'<input id="clPtName" type="text" placeholder="name (optional)" style="flex:1;min-width:120px;font:500 13px Hanken Grotesk;padding:8px 11px;border:1px solid var(--line-2);border-radius:9px;background:var(--paper)">'
         +'<button class="cl-secbtn" id="clPtBtn" onclick="clientsPortalInvite(\''+cmEsc(c.key)+'\')">✉ Invite</button></div>'
-        +'<div id="clPtMsg" style="font:500 12px Inter;margin-top:7px;min-height:15px;color:var(--ink-faint)"></div>';
+        +'<div id="clPtMsg" style="font:500 12px Hanken Grotesk;margin-top:7px;min-height:15px;color:var(--ink-faint)"></div>';
     });
   }
   window.clientsPortalInvite=async function(key){
@@ -2947,10 +2948,40 @@
     var email=(document.getElementById('userEmail')||{}).textContent||'—';
     el.innerHTML='<div class="mod-wrap"><h1 class="mod-h">Settings</h1><div class="mod-sub">Your account.</div>'+
       '<div class="home-card" style="max-width:440px"><h3>Account</h3>'+
-      '<div style="font:500 12.5px Inter;color:var(--ink-faint);margin-bottom:3px">Signed in as</div>'+
-      '<div style="font:600 14px Inter;color:var(--ink);margin-bottom:14px">'+cmEsc(email)+'</div>'+
-      '<button onclick="var b=document.getElementById(\'signOutBtn\'); if(b)b.click();" style="font:600 13px Inter;color:#fff;background:var(--building);border:0;border-radius:9px;padding:9px 16px;cursor:pointer">Sign out</button></div>'+
+      '<div style="font:500 12.5px Hanken Grotesk;color:var(--ink-faint);margin-bottom:3px">Signed in as</div>'+
+      '<div style="font:600 14px Hanken Grotesk;color:var(--ink);margin-bottom:14px">'+cmEsc(email)+'</div>'+
+      '<button onclick="var b=document.getElementById(\'signOutBtn\'); if(b)b.click();" style="font:600 13px Hanken Grotesk;color:var(--ink);background:#fff;border:1px solid var(--line-2);border-radius:8px;padding:9px 16px;cursor:pointer">Sign out</button></div>'+
+      '<form class="home-card" style="max-width:440px" onsubmit="return changePassword(this)"><h3>Change password</h3>'+
+      '<input type="text" autocomplete="username" value="'+cmEsc(email)+'" readonly hidden>'+
+      '<label class="set-l" for="setPw1">New password</label>'+
+      '<input class="set-in" id="setPw1" type="password" autocomplete="new-password" minlength="8" required>'+
+      '<label class="set-l" for="setPw2">Confirm new password</label>'+
+      '<input class="set-in" id="setPw2" type="password" autocomplete="new-password" minlength="8" required>'+
+      '<div class="set-msg" id="setPwMsg" role="status"></div>'+
+      '<button type="submit" class="set-btn">Update password</button></form>'+
       '<div class="mod-sub" style="margin-top:18px">Team management &amp; firm branding are coming soon.</div></div>';
+  }
+  // Change the signed-in user's password. Supabase applies it to the current
+  // session's user; the old password is not needed while signed in.
+  window.changePassword=changePassword; // called from the form's inline onsubmit
+  function changePassword(form){
+    var a=document.getElementById('setPw1'), b=document.getElementById('setPw2'), msg=document.getElementById('setPwMsg');
+    var btn=form.querySelector('button[type=submit]');
+    function say(t,ok){ msg.textContent=t; msg.className='set-msg '+(ok?'ok':'err'); }
+    if(a.value.length<8){ say('Use at least 8 characters.'); return false; }
+    if(a.value!==b.value){ say('The two passwords don\u2019t match.'); return false; }
+    var sb=window.vantageSB;
+    if(!sb||!sb.auth){ say('Not signed in. Reload the page and try again.'); return false; }
+    btn.disabled=true; btn.textContent='Updating\u2026'; msg.textContent='';
+    sb.auth.updateUser({password:a.value}).then(function(r){
+      btn.disabled=false; btn.textContent='Update password';
+      if(r&&r.error){ say('Couldn\u2019t update the password: '+r.error.message); return; }
+      a.value=''; b.value=''; say('Password updated. Use it the next time you sign in.',true);
+    }).catch(function(e){
+      btn.disabled=false; btn.textContent='Update password';
+      say('Couldn\u2019t update the password: '+((e&&e.message)||'network error'));
+    });
+    return false;
   }
 
   function loadData(){
