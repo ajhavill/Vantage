@@ -1,7 +1,8 @@
 /* Vantage — BD module (self-contained, market-spaces.js pattern).
  *
  * BD is a full module with a Market-style sub-menu:
- *   Command Center      — landing summary (system map, morning queue, funnel, health)
+ *   Today               — landing page: today's touch queue, pipeline, recent activity,
+ *                         with automation status collapsed at the bottom
  *   Newsletter          — ISSUE PORTAL: clips + a working draft per monthly issue
  *                         (planning next month, months ahead queued, sent archive)
  *   Marketing Programs  — the programs we run (10-step cold outreach first; more
@@ -135,7 +136,7 @@
   // (Prospects), time them (Renewal Window), work them (Marketing Programs) —
   // then the supporting library.
   var VIEWS = {
-    overview: "Command Center", directory: "Directory Scan", prospects: "Prospects",
+    overview: "Today", directory: "Directory Scan", prospects: "Prospects",
     renewals: "Renewal Window", program: "Marketing Programs",
     newsletter: "Newsletter", proposals: "Proposals", signals: "Signals", templates: "Templates"
   };
@@ -175,51 +176,51 @@
   var css = "" +
     "#bdView{padding:26px 30px 60px;max-width:1180px;margin:0 auto}" +
     ".bdc-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:18px}" +
-    ".bdc-head h1{font-size:26px;margin:0;color:var(--ink,#1A2230)}" +
-    ".bdc-head .sub{color:var(--ink-soft,#55606F);font-size:13.5px;margin-top:4px}" +
+    ".bdc-head h1{font-size:26px;margin:0;color:var(--ink,#14171C)}" +
+    ".bdc-head .sub{color:var(--ink-soft,#4E5661);font-size:13.5px;margin-top:4px}" +
     ".bdc-actions{display:flex;gap:8px}" +
-    ".bdc-btn{border:1px solid var(--line-2,#D2CCBF);background:var(--paper-2,#FCFBF8);color:var(--ink,#1A2230);border-radius:8px;padding:7px 13px;font-size:13px;cursor:pointer}" +
-    ".bdc-btn:hover{border-color:var(--accent,#2D6E7E)}" +
-    ".bdc-btn.pri{background:var(--accent,#2D6E7E);border-color:var(--accent,#2D6E7E);color:#fff}" +
+    ".bdc-btn{border:1px solid var(--line-2,#D5D9DE);background:var(--paper-2,#FAFBFC);color:var(--ink,#14171C);border-radius:8px;padding:7px 13px;font-size:13px;cursor:pointer}" +
+    ".bdc-btn:hover{border-color:var(--accent,#1F4FD8)}" +
+    ".bdc-btn.pri{background:var(--accent,#1F4FD8);border-color:var(--accent,#1F4FD8);color:#fff}" +
     ".bdc-btn.dngr:hover{border-color:var(--dining,#C9543F);color:var(--dining,#C9543F)}" +
     ".bdc-btn[disabled]{opacity:.5;cursor:default}" +
-    ".bdc-card{background:var(--paper-2,#FCFBF8);border:1px solid var(--line,#E2DDD2);border-radius:12px;box-shadow:var(--shadow,none);padding:16px 18px;margin-bottom:16px}" +
-    ".bdc-card h3{margin:0 0 10px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-faint,#8A93A0)}" +
+    ".bdc-card{background:var(--paper-2,#FAFBFC);border:1px solid var(--line,#EBEDF0);border-radius:12px;box-shadow:var(--shadow,none);padding:16px 18px;margin-bottom:16px}" +
+    ".bdc-card h3{margin:0 0 10px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-faint,#6B7480)}" +
     /* system map */
     ".bdc-map{display:flex;gap:0;align-items:stretch;overflow-x:auto}" +
     ".bdc-stage{flex:1 1 0;min-width:170px;display:flex;flex-direction:column;gap:8px}" +
-    ".bdc-stage-t{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-faint,#8A93A0);margin-bottom:2px}" +
-    ".bdc-arrow{align-self:center;padding:0 10px;color:var(--line-2,#D2CCBF);font-size:22px;flex:0 0 auto}" +
-    ".bdc-node{border:1px solid var(--line,#E2DDD2);border-radius:10px;padding:9px 11px;background:var(--paper,#F7F5F0)}" +
-    ".bdc-node .n{font-weight:600;font-size:13px;color:var(--ink,#1A2230);display:flex;align-items:center;gap:7px}" +
-    ".bdc-node .m{font-size:11.5px;color:var(--ink-soft,#55606F);margin-top:3px;line-height:1.35}" +
+    ".bdc-stage-t{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-faint,#6B7480);margin-bottom:2px}" +
+    ".bdc-arrow{align-self:center;padding:0 10px;color:var(--line-2,#D5D9DE);font-size:22px;flex:0 0 auto}" +
+    ".bdc-node{border:1px solid var(--line,#EBEDF0);border-radius:10px;padding:9px 11px;background:var(--paper,#FFFFFF)}" +
+    ".bdc-node .n{font-weight:600;font-size:13px;color:var(--ink,#14171C);display:flex;align-items:center;gap:7px}" +
+    ".bdc-node .m{font-size:11.5px;color:var(--ink-soft,#4E5661);margin-top:3px;line-height:1.35}" +
     ".bdc-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}" +
     ".bdc-dot.ok{background:#3F8F6B}.bdc-dot.warn{background:#C9913F}.bdc-dot.off{background:#B8B2A6}.bdc-dot.err{background:var(--dining,#C9543F)}" +
     ".bdc-node.pend{opacity:.62;border-style:dashed}" +
     /* funnel */
     ".bdc-funnel{display:flex;gap:8px;flex-wrap:wrap}" +
-    ".bdc-fchip{border:1px solid var(--line,#E2DDD2);border-radius:9px;padding:8px 12px;background:var(--paper,#F7F5F0);min-width:90px}" +
-    ".bdc-fchip .c{font-size:20px;font-weight:700;color:var(--ink,#1A2230)}" +
-    ".bdc-fchip .l{font-size:11px;color:var(--ink-soft,#55606F);margin-top:2px}" +
+    ".bdc-fchip{border:1px solid var(--line,#EBEDF0);border-radius:9px;padding:8px 12px;background:var(--paper,#FFFFFF);min-width:90px}" +
+    ".bdc-fchip .c{font-size:20px;font-weight:700;color:var(--ink,#14171C)}" +
+    ".bdc-fchip .l{font-size:11px;color:var(--ink-soft,#4E5661);margin-top:2px}" +
     /* queue */
     ".bdc-q{display:flex;flex-direction:column;gap:10px}" +
-    ".bdc-item{border:1px solid var(--line,#E2DDD2);border-left-width:4px;border-radius:10px;padding:11px 14px;background:var(--paper,#F7F5F0)}" +
-    ".bdc-item.email{border-left-color:var(--accent,#2D6E7E)}.bdc-item.call{border-left-color:var(--fitness,#3F8F6B)}.bdc-item.mail{border-left-color:var(--coffee,#A56B3D)}" +
+    ".bdc-item{border:1px solid var(--line,#EBEDF0);border-left-width:4px;border-radius:10px;padding:11px 14px;background:var(--paper,#FFFFFF)}" +
+    ".bdc-item.email{border-left-color:var(--accent,#1F4FD8)}.bdc-item.call{border-left-color:var(--fitness,#3F8F6B)}.bdc-item.mail{border-left-color:var(--coffee,#A56B3D)}" +
     ".bdc-item-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}" +
-    ".bdc-tt{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;padding:2px 8px;border-radius:20px;background:var(--paper-2,#FCFBF8);border:1px solid var(--line,#E2DDD2);color:var(--ink-soft,#55606F)}" +
-    ".bdc-tt.email{border-color:var(--accent,#2D6E7E);color:var(--accent,#2D6E7E)}" +
+    ".bdc-tt{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;padding:2px 8px;border-radius:20px;background:var(--paper-2,#FAFBFC);border:1px solid var(--line,#EBEDF0);color:var(--ink-soft,#4E5661)}" +
+    ".bdc-tt.email{border-color:var(--accent,#1F4FD8);color:var(--accent,#1F4FD8)}" +
     ".bdc-tt.call{border-color:var(--fitness,#3F8F6B);color:var(--fitness,#3F8F6B)}" +
     ".bdc-tt.mail{border-color:var(--coffee,#A56B3D);color:var(--coffee,#A56B3D)}" +
-    ".bdc-who{font-weight:600;font-size:14px;color:var(--ink,#1A2230)}" +
-    ".bdc-co{color:var(--ink-soft,#55606F);font-size:13px}" +
-    ".bdc-due{margin-left:auto;font-size:12px;color:var(--ink-soft,#55606F)}" +
+    ".bdc-who{font-weight:600;font-size:14px;color:var(--ink,#14171C)}" +
+    ".bdc-co{color:var(--ink-soft,#4E5661);font-size:13px}" +
+    ".bdc-due{margin-left:auto;font-size:12px;color:var(--ink-soft,#4E5661)}" +
     ".bdc-due.late{color:var(--dining,#C9543F);font-weight:600}" +
-    ".bdc-step{font-size:12px;color:var(--ink-faint,#8A93A0);margin-top:4px}" +
-    ".bdc-prev{margin-top:8px;font-size:13px;color:var(--ink,#1A2230);white-space:pre-wrap;background:var(--paper-2,#FCFBF8);border:1px solid var(--line,#E2DDD2);border-radius:8px;padding:9px 11px;max-height:150px;overflow:auto}" +
+    ".bdc-step{font-size:12px;color:var(--ink-faint,#6B7480);margin-top:4px}" +
+    ".bdc-prev{margin-top:8px;font-size:13px;color:var(--ink,#14171C);white-space:pre-wrap;background:var(--paper-2,#FAFBFC);border:1px solid var(--line,#EBEDF0);border-radius:8px;padding:9px 11px;max-height:150px;overflow:auto}" +
     ".bdc-prev .sj{font-weight:600;display:block;margin-bottom:5px}" +
     ".bdc-item-act{display:flex;gap:7px;margin-top:9px;flex-wrap:wrap}" +
     ".bdc-item-act .bdc-btn{padding:5px 11px;font-size:12.5px}" +
-    ".bdc-edit input,.bdc-edit textarea,.bdc-edit select,.bdc-form input,.bdc-form textarea,.bdc-form select{width:100%;box-sizing:border-box;border:1px solid var(--line-2,#D2CCBF);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:#fff;color:var(--ink,#1A2230)}" +
+    ".bdc-edit input,.bdc-edit textarea,.bdc-edit select,.bdc-form input,.bdc-form textarea,.bdc-form select{width:100%;box-sizing:border-box;border:1px solid var(--line-2,#D5D9DE);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:#fff;color:var(--ink,#14171C)}" +
     ".bdc-edit input,.bdc-edit textarea,.bdc-edit select{margin-top:8px}" +
     ".bdc-edit textarea{min-height:130px;resize:vertical}" +
     ".bdc-form{display:grid;gap:8px}" +
@@ -227,119 +228,158 @@
     "@media(max-width:800px){.bdc-form-row{grid-template-columns:1fr}}" +
     /* issue chips */
     ".bdc-issues{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center}" +
-    ".bdc-ichip{border:1px solid var(--line,#E2DDD2);border-radius:20px;padding:6px 14px;background:var(--paper-2,#FCFBF8);cursor:pointer;font-size:13px;color:var(--ink,#1A2230)}" +
-    ".bdc-ichip:hover{border-color:var(--accent,#2D6E7E)}" +
-    ".bdc-ichip.on{background:var(--accent,#2D6E7E);border-color:var(--accent,#2D6E7E);color:#fff}" +
+    ".bdc-ichip{border:1px solid var(--line,#EBEDF0);border-radius:20px;padding:6px 14px;background:var(--paper-2,#FAFBFC);cursor:pointer;font-size:13px;color:var(--ink,#14171C)}" +
+    ".bdc-ichip:hover{border-color:var(--accent,#1F4FD8)}" +
+    ".bdc-ichip.on{background:var(--accent,#1F4FD8);border-color:var(--accent,#1F4FD8);color:#fff}" +
     ".bdc-ichip .tag{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;opacity:.75;margin-left:6px}" +
-    ".bdc-idiv{color:var(--ink-faint,#8A93A0);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin:0 4px}" +
+    ".bdc-idiv{color:var(--ink-faint,#6B7480);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin:0 4px}" +
     /* clips */
-    ".bdc-clip{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line,#E2DDD2);border-radius:10px;padding:10px 13px;background:var(--paper,#F7F5F0);margin-bottom:8px}" +
+    ".bdc-clip{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line,#EBEDF0);border-radius:10px;padding:10px 13px;background:var(--paper,#FFFFFF);margin-bottom:8px}" +
     ".bdc-clip.killed{opacity:.5}" +
     ".bdc-clip .bdy{flex:1 1 auto;min-width:0}" +
-    ".bdc-clip .t{font-weight:600;font-size:13.5px;color:var(--ink,#1A2230)}" +
-    ".bdc-clip .t a{color:var(--accent,#2D6E7E);text-decoration:none}" +
-    ".bdc-clip .nt{font-size:12.5px;color:var(--ink-soft,#55606F);margin-top:3px;white-space:pre-wrap}" +
-    ".bdc-clip .mt{font-size:11px;color:var(--ink-faint,#8A93A0);margin-top:4px}" +
+    ".bdc-clip .t{font-weight:600;font-size:13.5px;color:var(--ink,#14171C)}" +
+    ".bdc-clip .t a{color:var(--accent,#1F4FD8);text-decoration:none}" +
+    ".bdc-clip .nt{font-size:12.5px;color:var(--ink-soft,#4E5661);margin-top:3px;white-space:pre-wrap}" +
+    ".bdc-clip .mt{font-size:11px;color:var(--ink-faint,#6B7480);margin-top:4px}" +
     ".bdc-clip .acts{display:flex;gap:6px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}" +
     ".bdc-clip .acts .bdc-btn{padding:4px 9px;font-size:12px}" +
-    ".bdc-src{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:1px 7px;border-radius:20px;border:1px solid var(--line,#E2DDD2);color:var(--ink-soft,#55606F);background:var(--paper-2,#FCFBF8)}" +
+    ".bdc-src{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:1px 7px;border-radius:20px;border:1px solid var(--line,#EBEDF0);color:var(--ink-soft,#4E5661);background:var(--paper-2,#FAFBFC)}" +
     /* program cards + board */
-    ".bdc-progcard{border:1px solid var(--line,#E2DDD2);border-radius:12px;padding:14px 16px;background:var(--paper,#F7F5F0);cursor:pointer;transition:border-color .12s}" +
-    ".bdc-progcard:hover{border-color:var(--accent,#2D6E7E)}" +
-    ".bdc-progcard .pn{font-weight:700;font-size:15px;color:var(--ink,#1A2230)}" +
-    ".bdc-progcard .pm{font-size:12.5px;color:var(--ink-soft,#55606F);margin-top:4px;line-height:1.4}" +
-    ".bdc-progcard .pv{font-size:12.5px;color:var(--accent,#2D6E7E);margin-top:8px;font-weight:600}" +
+    ".bdc-progcard{border:1px solid var(--line,#EBEDF0);border-radius:12px;padding:14px 16px;background:var(--paper,#FFFFFF);cursor:pointer;transition:border-color .12s}" +
+    ".bdc-progcard:hover{border-color:var(--accent,#1F4FD8)}" +
+    ".bdc-progcard .pn{font-weight:700;font-size:15px;color:var(--ink,#14171C)}" +
+    ".bdc-progcard .pm{font-size:12.5px;color:var(--ink-soft,#4E5661);margin-top:4px;line-height:1.4}" +
+    ".bdc-progcard .pv{font-size:12.5px;color:var(--accent,#1F4FD8);margin-top:8px;font-weight:600}" +
     ".bdc-proggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}" +
     ".bdc-board{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:12px;align-items:start}" +
-    ".bdc-col{background:var(--paper,#F7F5F0);border:1px solid var(--line,#E2DDD2);border-radius:10px;padding:10px}" +
-    ".bdc-col h4{margin:0 0 8px;font-size:11.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-soft,#55606F);display:flex;justify-content:space-between}" +
-    ".bdc-pcard{background:var(--paper-2,#FCFBF8);border:1px solid var(--line,#E2DDD2);border-radius:8px;padding:8px 10px;margin-bottom:7px}" +
-    ".bdc-pcard .nm{font-weight:600;font-size:13px;color:var(--ink,#1A2230)}" +
+    ".bdc-col{background:var(--paper,#FFFFFF);border:1px solid var(--line,#EBEDF0);border-radius:10px;padding:10px}" +
+    ".bdc-col h4{margin:0 0 8px;font-size:11.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-soft,#4E5661);display:flex;justify-content:space-between}" +
+    ".bdc-pcard{background:var(--paper-2,#FAFBFC);border:1px solid var(--line,#EBEDF0);border-radius:8px;padding:8px 10px;margin-bottom:7px}" +
+    ".bdc-pcard .nm{font-weight:600;font-size:13px;color:var(--ink,#14171C)}" +
     ".bdc-pcard .nm a{color:inherit;text-decoration:none}" +
-    ".bdc-pcard .nm a:hover{color:var(--accent,#2D6E7E)}" +
-    ".bdc-pcard .co{font-size:12px;color:var(--ink-soft,#55606F)}" +
-    ".bdc-pcard .st{font-size:11px;color:var(--ink-faint,#8A93A0);margin-top:3px}" +
-    ".bdc-stepchip{display:inline-block;font-size:10.5px;font-weight:700;border-radius:20px;padding:1px 7px;background:var(--accent,#2D6E7E);color:#fff;margin-right:5px}" +
+    ".bdc-pcard .nm a:hover{color:var(--accent,#1F4FD8)}" +
+    ".bdc-pcard .co{font-size:12px;color:var(--ink-soft,#4E5661)}" +
+    ".bdc-pcard .st{font-size:11px;color:var(--ink-faint,#6B7480);margin-top:3px}" +
+    ".bdc-stepchip{display:inline-block;font-size:10.5px;font-weight:700;border-radius:20px;padding:1px 7px;background:var(--accent,#1F4FD8);color:#fff;margin-right:5px}" +
     /* cadence timeline */
-    ".bdc-tl{position:relative;margin:6px 0 0 10px;padding-left:26px;border-left:2px solid var(--line-2,#D2CCBF)}" +
+    ".bdc-tl{position:relative;margin:6px 0 0 10px;padding-left:26px;border-left:2px solid var(--line-2,#D5D9DE)}" +
     ".bdc-tlstep{position:relative;padding:0 0 6px}" +
-    ".bdc-tlstep::before{content:\"\";position:absolute;left:-33px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--paper-2,#FCFBF8);border:3px solid var(--accent,#2D6E7E)}" +
+    ".bdc-tlstep::before{content:\"\";position:absolute;left:-33px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--paper-2,#FAFBFC);border:3px solid var(--accent,#1F4FD8)}" +
     ".bdc-tlstep.mail::before{border-color:var(--coffee,#A56B3D)}" +
     ".bdc-tlstep.call::before{border-color:var(--fitness,#3F8F6B)}" +
     ".bdc-tlhead{display:flex;align-items:center;gap:9px;flex-wrap:wrap}" +
-    ".bdc-tlday{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink-faint,#8A93A0);min-width:52px}" +
-    ".bdc-tllabel{font-weight:600;font-size:13.5px;color:var(--ink,#1A2230)}" +
-    ".bdc-tlgap{display:flex;align-items:center;gap:8px;color:var(--ink-faint,#8A93A0);font-size:11.5px;padding:8px 0 8px 2px;font-style:italic}" +
-    ".bdc-tlgap::before{content:\"↓\";font-style:normal;color:var(--line-2,#D2CCBF);font-size:15px}" +
+    ".bdc-tlday{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink-faint,#6B7480);min-width:52px}" +
+    ".bdc-tllabel{font-weight:600;font-size:13.5px;color:var(--ink,#14171C)}" +
+    ".bdc-tlgap{display:flex;align-items:center;gap:8px;color:var(--ink-faint,#6B7480);font-size:11.5px;padding:8px 0 8px 2px;font-style:italic}" +
+    ".bdc-tlgap::before{content:\"↓\";font-style:normal;color:var(--line-2,#D5D9DE);font-size:15px}" +
     ".bdc-tlbody{margin-top:7px}" +
     ".bdc-tlstep.dragging{opacity:.45}" +
     /* program builder */
-    ".bdc-daybox{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-faint,#8A93A0)}" +
-    ".bdc-daybox input{width:56px;box-sizing:border-box;border:1px solid var(--line-2,#D2CCBF);border-radius:6px;padding:3px 6px;font:inherit;font-size:12px;background:#fff;color:var(--ink,#1A2230)}" +
+    ".bdc-daybox{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-faint,#6B7480)}" +
+    ".bdc-daybox input{width:56px;box-sizing:border-box;border:1px solid var(--line-2,#D5D9DE);border-radius:6px;padding:3px 6px;font:inherit;font-size:12px;background:#fff;color:var(--ink,#14171C)}" +
     ".bdc-bgrid{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}" +
     ".bdc-bgrid select{width:auto;min-width:120px;margin-top:0;padding:7px 9px}" +
-    ".bdc-attach{font-size:11.5px;color:var(--ink-soft,#55606F);margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}" +
-    ".bdc-attach a{color:var(--accent,#2D6E7E);text-decoration:none;cursor:pointer}" +
+    ".bdc-attach{font-size:11.5px;color:var(--ink-soft,#4E5661);margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}" +
+    ".bdc-attach a{color:var(--accent,#1F4FD8);text-decoration:none;cursor:pointer}" +
     ".bdc-clip-tag{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:1px 7px;border-radius:20px;border:1px solid var(--coffee,#A56B3D);color:var(--coffee,#A56B3D)}" +
     ".bdc-addstep{margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}" +
     /* asset library */
     ".bdc-kinds{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}" +
     ".bdc-agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start}" +
-    ".bdc-asset{border:1px solid var(--line,#E2DDD2);border-radius:11px;padding:12px 14px;background:var(--paper,#F7F5F0)}" +
-    ".bdc-asset .an{font-weight:700;font-size:14px;color:var(--ink,#1A2230)}" +
-    ".bdc-asset .ac{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-faint,#8A93A0);margin-top:2px}" +
-    ".bdc-asset .ad{font-size:12.5px;color:var(--ink-soft,#55606F);margin-top:6px;line-height:1.45}" +
+    ".bdc-asset{border:1px solid var(--line,#EBEDF0);border-radius:11px;padding:12px 14px;background:var(--paper,#FFFFFF)}" +
+    ".bdc-asset .an{font-weight:700;font-size:14px;color:var(--ink,#14171C)}" +
+    ".bdc-asset .ac{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-faint,#6B7480);margin-top:2px}" +
+    ".bdc-asset .ad{font-size:12.5px;color:var(--ink-soft,#4E5661);margin-top:6px;line-height:1.45}" +
     ".bdc-asset .af{font-size:12px;margin-top:8px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}" +
-    ".bdc-asset .af a{color:var(--accent,#2D6E7E);text-decoration:none;cursor:pointer}" +
-    ".bdc-asset .af .none{color:var(--ink-faint,#8A93A0)}" +
+    ".bdc-asset .af a{color:var(--accent,#1F4FD8);text-decoration:none;cursor:pointer}" +
+    ".bdc-asset .af .none{color:var(--ink-faint,#6B7480)}" +
     ".bdc-file-in{font-size:11.5px;max-width:190px}" +
     /* two-col + tables */
     ".bdc-cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}" +
     "@media(max-width:900px){.bdc-cols{grid-template-columns:1fr}.bdc-map{flex-direction:column}.bdc-arrow{transform:rotate(90deg);padding:4px 0}}" +
     ".bdc-tbl{width:100%;border-collapse:collapse;font-size:12.5px}" +
-    ".bdc-tbl td{padding:6px 8px;border-top:1px solid var(--line,#E2DDD2);color:var(--ink,#1A2230);vertical-align:top}" +
-    ".bdc-tbl td.mut{color:var(--ink-soft,#55606F)}" +
-    ".bdc-empty{color:var(--ink-faint,#8A93A0);font-size:13px;padding:8px 2px}" +
+    ".bdc-tbl td{padding:6px 8px;border-top:1px solid var(--line,#EBEDF0);color:var(--ink,#14171C);vertical-align:top}" +
+    ".bdc-tbl td.mut{color:var(--ink-soft,#4E5661)}" +
+    ".bdc-empty{color:var(--ink-faint,#6B7480);font-size:13px;padding:8px 2px}" +
     /* directory scan */
     ".bdc-scanform{display:grid;grid-template-columns:1fr 1fr;gap:8px}" +
     "@media(max-width:800px){.bdc-scanform{grid-template-columns:1fr}}" +
     ".bdc-scanform .wide{grid-column:1/-1}" +
-    ".bdc-drop{grid-column:1/-1;border:1.5px dashed var(--line-2,#D2CCBF);border-radius:10px;padding:16px;text-align:center;background:var(--paper,#F7F5F0)}" +
-    ".bdc-drop.on{border-color:var(--accent,#2D6E7E);background:var(--paper-2,#FCFBF8)}" +
-    ".bdc-drop .hint{font-size:12.5px;color:var(--ink-soft,#55606F);margin-top:6px}" +
+    ".bdc-drop{grid-column:1/-1;border:1.5px dashed var(--line-2,#D5D9DE);border-radius:10px;padding:16px;text-align:center;background:var(--paper,#FFFFFF)}" +
+    ".bdc-drop.on{border-color:var(--accent,#1F4FD8);background:var(--paper-2,#FAFBFC)}" +
+    ".bdc-drop .hint{font-size:12.5px;color:var(--ink-soft,#4E5661);margin-top:6px}" +
     ".bdc-thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;justify-content:center}" +
-    ".bdc-thumb{position:relative;width:78px;height:78px;border-radius:8px;overflow:hidden;border:1px solid var(--line,#E2DDD2)}" +
+    ".bdc-thumb{position:relative;width:78px;height:78px;border-radius:8px;overflow:hidden;border:1px solid var(--line,#EBEDF0)}" +
     ".bdc-thumb img{width:100%;height:100%;object-fit:cover;display:block}" +
     ".bdc-thumb button{position:absolute;top:2px;right:2px;border:none;border-radius:50%;width:18px;height:18px;line-height:16px;padding:0;cursor:pointer;background:rgba(0,0,0,.6);color:#fff;font-size:12px}" +
     ".bdc-scanlist{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center}" +
     ".bdc-dtbl{width:100%;border-collapse:collapse;font-size:12.5px}" +
-    ".bdc-dtbl th{text-align:left;font:600 10.5px Inter,inherit;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-faint,#8A93A0);border-bottom:1px solid var(--line,#E2DDD2);padding:6px 7px;white-space:nowrap}" +
-    ".bdc-dtbl td{padding:7px;border-bottom:1px solid var(--line,#E2DDD2);color:var(--ink,#1A2230);vertical-align:top}" +
+    ".bdc-dtbl th{text-align:left;font:600 10.5px Hanken Grotesk,inherit;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-faint,#6B7480);border-bottom:1px solid var(--line,#EBEDF0);padding:6px 7px;white-space:nowrap}" +
+    ".bdc-dtbl td{padding:7px;border-bottom:1px solid var(--line,#EBEDF0);color:var(--ink,#14171C);vertical-align:top}" +
     ".bdc-dtbl td.num{text-align:right;white-space:nowrap}" +
     ".bdc-dtbl tr.off{opacity:.4}" +
     ".bdc-dtbl .co{font-weight:600}" +
-    ".bdc-dtbl .sub{font-size:11.5px;color:var(--ink-soft,#55606F);margin-top:2px}" +
-    ".bdc-dtbl .rowbtn{border:none;background:none;color:var(--accent,#2D6E7E);cursor:pointer;font:inherit;font-size:11.5px;padding:0;margin-top:4px}" +
+    ".bdc-dtbl .sub{font-size:11.5px;color:var(--ink-soft,#4E5661);margin-top:2px}" +
+    ".bdc-dtbl .rowbtn{border:none;background:none;color:var(--accent,#1F4FD8);cursor:pointer;font:inherit;font-size:11.5px;padding:0;margin-top:4px}" +
     ".bdc-wrap{overflow-x:auto}" +
-    ".bdc-flag{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:20px;border:1px solid var(--line,#E2DDD2);color:var(--ink-soft,#55606F);white-space:nowrap;display:inline-block}" +
+    ".bdc-flag{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:20px;border:1px solid var(--line,#EBEDF0);color:var(--ink-soft,#4E5661);white-space:nowrap;display:inline-block}" +
     ".bdc-flag.ok{border-color:var(--fitness,#3F8F6B);color:var(--fitness,#3F8F6B)}" +
     ".bdc-flag.out{border-color:var(--coffee,#A56B3D);color:var(--coffee,#A56B3D)}" +
     ".bdc-flag.intl{border-color:var(--dining,#C9543F);color:var(--dining,#C9543F)}" +
-    ".bdc-conf{font-size:10.5px;color:var(--ink-faint,#8A93A0)}" +
+    ".bdc-conf{font-size:10.5px;color:var(--ink-faint,#6B7480)}" +
     ".bdc-conf.low{color:var(--dining,#C9543F)}" +
     ".bdc-rowedit{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:7px;padding:4px 0 2px}" +
-    ".bdc-rowedit input,.bdc-rowedit select,.bdc-rowedit textarea{width:100%;box-sizing:border-box;border:1px solid var(--line-2,#D2CCBF);border-radius:7px;padding:6px 8px;font:inherit;font-size:12.5px;background:#fff;color:var(--ink,#1A2230)}" +
+    ".bdc-rowedit input,.bdc-rowedit select,.bdc-rowedit textarea{width:100%;box-sizing:border-box;border:1px solid var(--line-2,#D5D9DE);border-radius:7px;padding:6px 8px;font:inherit;font-size:12.5px;background:#fff;color:var(--ink,#14171C)}" +
     ".bdc-rowedit textarea{grid-column:1/-1;min-height:52px;resize:vertical}" +
-    ".bdc-rowedit label{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-faint,#8A93A0);display:block;margin-bottom:3px}" +
+    ".bdc-rowedit label{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-faint,#6B7480);display:block;margin-bottom:3px}" +
     ".bdc-assume{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end}" +
-    ".bdc-assume label{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-faint,#8A93A0);display:block;margin-bottom:3px}" +
-    ".bdc-assume input{width:90px;box-sizing:border-box;border:1px solid var(--line-2,#D2CCBF);border-radius:7px;padding:6px 8px;font:inherit;font-size:12.5px;background:#fff}" +
+    ".bdc-assume label{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-faint,#6B7480);display:block;margin-bottom:3px}" +
+    ".bdc-assume input{width:90px;box-sizing:border-box;border:1px solid var(--line-2,#D5D9DE);border-radius:7px;padding:6px 8px;font:inherit;font-size:12.5px;background:#fff}" +
     /* prospects + renewal window */
     ".bdc-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center}" +
-    ".bdc-filters input,.bdc-filters select{box-sizing:border-box;border:1px solid var(--line-2,#D2CCBF);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px;background:#fff;color:var(--ink,#1A2230)}" +
+    ".bdc-filters input,.bdc-filters select{box-sizing:border-box;border:1px solid var(--line-2,#D5D9DE);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px;background:#fff;color:var(--ink,#14171C)}" +
     ".bdc-filters input{flex:1 1 260px;min-width:200px}" +
-    ".bdc-scanform select{box-sizing:border-box;border:1px solid var(--line-2,#D2CCBF);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:#fff;color:var(--ink,#1A2230)}" +
-    ".bdc-note{font-size:12px;color:var(--ink-faint,#8A93A0);margin-top:10px;line-height:1.5}";
+    ".bdc-scanform input,.bdc-scanform select{box-sizing:border-box;border:1px solid var(--line-2,#D5D9DE);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:#fff;color:var(--ink,#14171C)}" +
+    ".bdc-head h1{font-size:28px;letter-spacing:-.02em}" +
+    ".bdc-head .sub b{color:var(--ink,#14171C);font-weight:600}" +
+    ".bdc-card h3{font-size:15px;letter-spacing:0;text-transform:none;color:var(--ink,#14171C)}" +
+    ".bdc-btn{font-weight:600;background:#fff}" +
+    ".bdc-mut{color:var(--ink-faint,#6B7480);font-size:13px}" +
+    ".bdc-alert{border:1px solid #F0C9C2;background:#FDF3F1;color:#8A2A1B;border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:18px;display:grid;gap:3px}" +
+    ".bdc-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line,#EBEDF0);border-radius:10px;margin-bottom:24px;background:#fff}" +
+    ".bdc-stat{padding:15px 18px;border-left:1px solid var(--line,#EBEDF0);min-width:0}.bdc-stat:first-child{border-left:0}" +
+    ".bdc-stat small{display:block;font-size:12px;color:var(--ink-faint,#6B7480)}" +
+    ".bdc-stat strong{display:block;font-size:26px;font-weight:600;line-height:1.15;margin-top:4px;color:var(--ink,#14171C);font-variant-numeric:tabular-nums}" +
+    ".bdc-stat span{font-size:12.5px;color:var(--ink-faint,#6B7480)}.bdc-stat span.warn{color:#A25A00}" +
+    ".bdc-today{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:24px;align-items:start;margin-bottom:24px}" +
+    ".bdc-side{display:grid;gap:24px}" +
+    ".bdc-panel{border:1px solid var(--line,#EBEDF0);border-radius:10px;background:#fff}" +
+    ".bdc-ph{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line,#EBEDF0)}" +
+    ".bdc-ph h3{margin:0;font-size:15px;font-weight:600;color:var(--ink,#14171C)}" +
+    ".bdc-ph a{font-size:13px;font-weight:500;color:var(--accent,#1F4FD8);text-decoration:none}" +
+    ".bdc-pb{padding:12px 18px}" +
+    ".bdc-row{border-bottom:1px solid var(--line,#EBEDF0)}.bdc-row:last-child{border-bottom:0}.bdc-row.open{background:var(--paper-2,#FAFBFC)}" +
+    ".bdc-row-top{display:grid;grid-template-columns:58px minmax(0,1fr) minmax(0,1.25fr) 192px;gap:14px;align-items:center;padding:13px 18px}" +
+    ".bdc-kind{font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;text-align:center;padding:3px 0;border-radius:5px;background:#EEF0F2;color:#3F4752}" +
+    ".bdc-kind.call{background:#E8EEFC;color:#1B3FA8}.bdc-kind.mail{background:#FBEFD9;color:#7A4A00}" +
+    ".bdc-cell{min-width:0}.bdc-cell b{display:block;font-size:14px;font-weight:600;color:var(--ink,#14171C);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+    ".bdc-cell b.why{font-weight:500;font-size:13.5px;white-space:normal}" +
+    ".bdc-cell span{display:block;font-size:13px;color:var(--ink-faint,#6B7480);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+    ".bdc-cell span span{display:inline}.bdc-cell .late{color:var(--dining,#C9543F);font-weight:600}" +
+    ".bdc-row-acts{display:flex;gap:6px;justify-content:flex-end}.bdc-row-acts .bdc-btn{padding:6px 12px;white-space:nowrap}" +
+    ".bdc-row-body{padding:0 18px 14px 90px}.bdc-row-body .bdc-prev{margin-top:0;background:#fff;max-height:260px}" +
+    ".bdc-stage-row{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:6px 10px;border-radius:5px;background:#F3F4F6;margin-bottom:6px;color:var(--ink,#14171C)}" +
+    ".bdc-stage-row:last-child{margin-bottom:0}.bdc-stage-row b{font-weight:600;font-variant-numeric:tabular-nums}" +
+    ".bdc-act-row{display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0;color:var(--ink-soft,#4E5661)}" +
+    ".bdc-act-row span.t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bdc-act-row b{color:var(--ink,#14171C);font-weight:600}" +
+    ".bdc-act-row em{font-style:normal;color:var(--ink-faint,#6B7480);font-size:12.5px;flex:none}" +
+    ".bdc-auto{border-top:1px solid var(--line,#EBEDF0);padding-top:14px}" +
+    ".bdc-auto summary{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-soft,#4E5661);cursor:pointer;list-style:none}" +
+    ".bdc-auto summary::-webkit-details-marker{display:none}.bdc-auto summary em{font-style:normal;color:var(--accent,#1F4FD8);font-weight:500;margin-left:6px}" +
+    ".bdc-auto-body{margin-top:12px;max-width:760px}.bdc-auto-body h4{font-size:13px;margin:16px 0 4px;color:var(--ink,#14171C)}" +
+    ".bdc-tbl td .bdc-dot{display:inline-block;margin-right:4px}" +
+    "@media(max-width:900px){.bdc-today,.bdc-stats{grid-template-columns:1fr}.bdc-stat{border-left:0;border-top:1px solid var(--line,#EBEDF0)}.bdc-stat:first-child{border-top:0}.bdc-row-top{grid-template-columns:58px minmax(0,1fr);row-gap:8px}.bdc-row-top>.bdc-cell{grid-column:2}.bdc-row-acts{grid-column:2;justify-content:flex-start}.bdc-row-body{padding-left:18px}}" +
+    ".bdc-note{font-size:12px;color:var(--ink-faint,#6B7480);margin-top:10px;line-height:1.5}";
   var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
 
   /* ---------------- nav + section injection ---------------- */
@@ -1211,6 +1251,9 @@
   window.__bdAct = act; window.__bdRun = runNow; window.__bdLoad = load; window.__bdSendAll = sendAll;
   window.__bdEdit = function (id) { S.editing = id; render(); };
   window.__bdCancel = function () { S.editing = null; render(); };
+  window.__bdOpen = function (id) { S.editing = null; S.open = S.open === id ? null : id; render(); };
+  window.__bdView = function (v) { var b = document.querySelector('[data-bsv="' + v + '"]'); if (b) b.click(); };
+  window.__bdAutoToggle = function (el) { S.autoOpen = !!el.open; };
   window.__bdSave = function (id, btn) {
     var sj = $("bdcSj-" + id), bo = $("bdcBo-" + id);
     act(id, "save", { subject: sj ? sj.value : null, body: bo ? bo.value : null }, btn);
@@ -1309,139 +1352,179 @@
       '<div class="bdc-actions">' + (actions || "") + "</div></div>";
   }
 
-  /* ---------------- render: overview ---------------- */
-  function mapHtml(d) {
+  /* ---------------- render: overview ("Today") ----------------
+   * The page answers "what needs me today": the touch queue first, pipeline and
+   * recent activity beside it. How the automation is wired sits in a collapsed
+   * status section at the bottom and only surfaces when something is broken. */
+  function plural(n, w) { return n + " " + w + (n === 1 ? "" : (/ch$/.test(w) ? "es" : "s")); }
+  function todayLabel() { return new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }); }
+
+  function summaryHtml(q) {
+    if (!q.length) return "Nothing is waiting on you.";
+    var c = { call: 0, email: 0, mail: 0 };
+    q.forEach(function (x) { if (c[x.touch_type] != null) c[x.touch_type]++; });
+    var parts = [];
+    if (c.call) parts.push("<b>" + plural(c.call, "call") + "</b> to make");
+    if (c.email) parts.push("<b>" + plural(c.email, "email") + "</b> to approve");
+    if (c.mail) parts.push("<b>" + plural(c.mail, "letter") + "</b> to sign");
+    if (!parts.length) return "<b>" + plural(q.length, "touch") + "</b> waiting.";
+    var last = parts.pop();
+    return (parts.length ? parts.join(", ") + " and " : "") + last + ".";
+  }
+
+  /* One entry per moving part: [name, state (ok|warn|err|off), detail]. */
+  function statusList(d) {
     var cfg = (d && d.config) || {};
     var runs = (d && d.runs) || {};
     var cad = runs["bd-cadence"];
+    var sig = runs["bd-signal-watch"];
     var funnel = (d && d.funnel) || {};
-    var total = (funnel.options || []).reduce(function (a, o) { return a + (o.count || 0); }, 0);
-    var pending = ((d && d.queue) || []).length;
-    var late = ((d && d.queue) || []).filter(function (q) { return overdue(q.due_date); }).length;
     var fresh = (d && d.freshness) || {};
-
-    var srcs =
-      nodeHtml("HubSpot roster", cfg.hubspot ? "ok" : "err",
-        cfg.hubspot ? (funnel.connected ? total + " contacts tracked · " + (funnel.dueNow || 0) + " due a touch" : "connected") : "not connected — set HUBSPOT_PRIVATE_APP_TOKEN") +
-      nodeHtml("Market data", fresh.market_spaces ? "ok" : "warn",
-        fresh.market_spaces ? "spaces updated " + ago(fresh.market_spaces) : "no tracked spaces yet") +
-      (function () {
-        var sig = runs["bd-signal-watch"];
-        if (!sig) return nodeHtml("Signal watcher", "off", "daily 7:13 AM — alert feeds + dates + lists → congrats drafts (first run pending)", true);
-        var c = sig.counts || {};
-        return nodeHtml("Signal watcher", sig.ok ? "ok" : "err",
-          "ran " + ago(sig.ran_at) +
-          (sig.ok ? " · " + (c.drafted || 0) + " drafted, " + (c.negative_flagged || 0) + " flagged" : " · " + esc(sig.note || "failed")));
-      })();
-
-    var eng =
-      nodeHtml("Cadence engine", cad ? (cad.ok ? "ok" : "err") : "warn",
-        cad ? ("ran " + ago(cad.ran_at) + (cad.counts ? " · drafted " + (cad.counts.drafted || 0) + ", skipped " + (cad.counts.skipped || 0) : "") + (cad.ok ? "" : " · " + esc(cad.note || "failed"))) : "hasn't run yet — press ▶ Run engine now") +
-      nodeHtml("Newsletter builder", "off", "assembles first week of each month from your clips · Phase 3", true);
-
-    var appr = nodeHtml("Morning queue", pending ? "warn" : "ok",
-      pending ? pending + " waiting for you" + (late ? " · " + late + " overdue" : "") : "clear — nothing needs you");
-
-    var out =
-      nodeHtml("Email (1:1)", cfg.resend ? "ok" : "err",
-        cfg.resend ? "sends as " + esc(cfg.from || "?") : "Resend not configured") +
-      nodeHtml("Mail", "ok", "you print + hand-sign") +
-      nodeHtml("Calls", "ok", "you dial from the queue");
-
-    return '<div class="bdc-card"><h3>System map — how it all connects</h3><div class="bdc-map">' +
-      '<div class="bdc-stage"><div class="bdc-stage-t">Sources</div>' + srcs + "</div>" +
-      '<div class="bdc-arrow">→</div>' +
-      '<div class="bdc-stage"><div class="bdc-stage-t">Engine · daily</div>' + eng + "</div>" +
-      '<div class="bdc-arrow">→</div>' +
-      '<div class="bdc-stage"><div class="bdc-stage-t">Your approval</div>' + appr + "</div>" +
-      '<div class="bdc-arrow">→</div>' +
-      '<div class="bdc-stage"><div class="bdc-stage-t">Out the door</div>' + out + "</div>" +
-      "</div></div>";
+    var sc = (sig && sig.counts) || {};
+    return [
+      ["HubSpot", cfg.hubspot ? "ok" : "err", cfg.hubspot ? "connected" : "not connected (set HUBSPOT_PRIVATE_APP_TOKEN)"],
+      ["Email sending", cfg.resend ? "ok" : "err", cfg.resend ? "sends as " + esc(cfg.from || "?") : "Resend not configured"],
+      ["Cadence engine", cad ? (cad.ok ? "ok" : "err") : "warn",
+        cad ? ("ran " + ago(cad.ran_at) + (cad.counts ? ", drafted " + (cad.counts.drafted || 0) + ", skipped " + (cad.counts.skipped || 0) : "") + (cad.ok ? "" : ", " + esc(cad.note || "failed"))) : "hasn't run yet"],
+      ["Signal watcher", sig ? (sig.ok ? "ok" : "err") : "off",
+        sig ? ("ran " + ago(sig.ran_at) + (sig.ok ? ", " + (sc.drafted || 0) + " drafted, " + (sc.negative_flagged || 0) + " flagged" : ", " + esc(sig.note || "failed"))) : "daily at 7:13 AM, first run pending"],
+      ["Market data", fresh.market_spaces ? "ok" : "warn", fresh.market_spaces ? "spaces updated " + ago(fresh.market_spaces) : "no tracked spaces yet"],
+      ["Pipeline counts", funnel.connected ? (funnel.error ? "warn" : "ok") : "off", funnel.connected ? (funnel.error ? esc(funnel.error) : "live from HubSpot") : "needs HubSpot"]
+    ];
   }
 
-  function funnelHtml(d) {
-    var f = (d && d.funnel) || {};
-    if (!f.connected) return "";
-    var chips = (f.options || []).map(function (o) {
-      return '<div class="bdc-fchip"><div class="c">' + (o.count || 0) + '</div><div class="l">' + esc(o.label || o.value) + "</div></div>";
-    }).join("");
-    return '<div class="bdc-card"><h3>Program funnel (live from HubSpot)</h3><div class="bdc-funnel">' + (chips || '<div class="bdc-empty">No program statuses found.</div>') + "</div></div>";
+  function statsHtml(d) {
+    var q = d.queue || [];
+    var late = q.filter(function (x) { return overdue(x.due_date); }).length;
+    var f = d.funnel || {};
+    var total = (f.options || []).reduce(function (a, o) { return a + (o.count || 0); }, 0);
+    var weekAgo = Date.now() - 7 * 86400000;
+    var acts = d.activity || [];
+    var done = acts.filter(function (r) { return (r.status === "sent" || r.status === "done") && r.sent_at && new Date(r.sent_at).getTime() >= weekAgo; }).length;
+    var cad = (d.runs || {})["bd-cadence"];
+    function stat(label, value, sub, warn) {
+      return '<div class="bdc-stat"><small>' + label + "</small><strong>" + value + '</strong><span' + (warn ? ' class="warn"' : "") + ">" + sub + "</span></div>";
+    }
+    return '<div class="bdc-stats">' +
+      stat("Waiting on you", q.length, late ? late + " overdue" : "none overdue", !!late) +
+      stat("People in your program", f.connected ? total : "–", f.connected ? (f.dueNow || 0) + " due a touch" : "HubSpot not connected", !f.connected) +
+      stat("Touches in the last 7 days", done + (done === acts.length && acts.length >= 20 ? "+" : ""), "sent or completed") +
+      stat("Drafts last prepared", cad ? ago(cad.ran_at) : "never", cad ? (cad.ok ? "engine ran normally" : "engine failed") : "engine hasn't run", !!cad && !cad.ok) +
+      "</div>";
   }
 
   function queueItemHtml(q) {
-    var lateCls = overdue(q.due_date) ? " late" : "";
+    var kind = { email: "Email", call: "Call", mail: "Letter" }[q.touch_type] || q.touch_type;
     var editing = S.editing === q.id;
-    var prev;
+    var open = editing || S.open === q.id;
+    var isEmail = q.touch_type === "email";
+    var id = q.id;
+    var why = q.step_label || (q.source === "signal" ? "Signal: " + (q.signal_note || "") : "Manual touch");
+    var meta = '<span class="' + (overdue(q.due_date) ? "late" : "") + '">Due ' + fmtDate(q.due_date) + "</span>" +
+      (q.email && isEmail ? " · " + esc(q.email) : "") + (q.phone && q.touch_type === "call" ? " · " + esc(q.phone) : "");
+    var acts = isEmail
+      ? '<button class="bdc-btn" onclick="__bdOpen(\'' + id + "')\">" + (open ? "Close" : "Review") + "</button>"
+      : '<button class="bdc-btn" onclick="__bdAct(\'' + id + "','done',null,this)\">" + (q.touch_type === "call" ? "Call made" : "Printed and mailed") + "</button>" +
+        '<button class="bdc-btn" onclick="__bdOpen(\'' + id + "')\">" + (open ? "Close" : "Details") + "</button>";
+    var body = "";
     if (editing) {
-      prev = '<div class="bdc-edit">' +
-        (q.touch_type === "email" ? '<input id="bdcSj-' + q.id + '" value="' + esc(q.subject || "") + '" placeholder="Subject" />' : "") +
-        '<textarea id="bdcBo-' + q.id + '">' + esc(q.body || "") + "</textarea>" +
+      body = '<div class="bdc-row-body"><div class="bdc-edit">' +
+        (isEmail ? '<input id="bdcSj-' + id + '" value="' + esc(q.subject || "") + '" placeholder="Subject" />' : "") +
+        '<textarea id="bdcBo-' + id + '">' + esc(q.body || "") + "</textarea>" +
         '<div class="bdc-item-act">' +
-        '<button class="bdc-btn pri" onclick="__bdSave(\'' + q.id + "',this)\">Save</button>" +
-        '<button class="bdc-btn" onclick="__bdCancel()">Cancel</button></div></div>';
-    } else {
-      prev = '<div class="bdc-prev">' +
+        '<button class="bdc-btn pri" onclick="__bdSave(\'' + id + "',this)\">Save</button>" +
+        '<button class="bdc-btn" onclick="__bdCancel()">Cancel</button></div></div></div>';
+    } else if (open) {
+      body = '<div class="bdc-row-body"><div class="bdc-prev">' +
         (q.subject ? '<span class="sj">' + esc(q.subject) + "</span>" : "") +
-        esc(q.body || "") + "</div>" +
+        (esc(q.body || "") || '<span class="bdc-mut">No draft text for this touch.</span>') + "</div>" +
         '<div class="bdc-item-act">' +
-        (q.touch_type === "email"
-          ? '<button class="bdc-btn pri" onclick="__bdAct(\'' + q.id + "','send',null,this)\">Send now</button>" +
-            '<button class="bdc-btn" onclick="__bdEdit(\'' + q.id + "')\">Edit</button>"
-          : '<button class="bdc-btn pri" onclick="__bdAct(\'' + q.id + "','done',null,this)\">" + (q.touch_type === "call" ? "Call made" : "Printed & mailed") + "</button>") +
-        '<button class="bdc-btn" onclick="__bdAct(\'' + q.id + "','skip',null,this)\">Skip</button>" +
-        "</div>";
+        (isEmail
+          ? '<button class="bdc-btn pri" onclick="__bdAct(\'' + id + "','send',null,this)\">Send now</button>" +
+            '<button class="bdc-btn" onclick="__bdEdit(\'' + id + "')\">Edit</button>"
+          : "") +
+        '<button class="bdc-btn" onclick="__bdAct(\'' + id + "','skip',null,this)\">Skip</button>" +
+        "</div></div>";
     }
-    return '<div class="bdc-item ' + esc(q.touch_type) + '">' +
-      '<div class="bdc-item-top"><span class="bdc-tt">' + esc(q.touch_type) + "</span>" +
-      '<span class="bdc-who">' + esc(q.contact_name || "?") + "</span>" +
-      '<span class="bdc-co">' + esc(q.company_name || "") + "</span>" +
-      '<span class="bdc-due' + lateCls + '">due ' + fmtDate(q.due_date) + "</span></div>" +
-      '<div class="bdc-step">' + esc(q.step_label || (q.source === "signal" ? "Signal: " + (q.signal_note || "") : "Manual touch")) + (q.email && q.touch_type === "email" ? " · to " + esc(q.email) : "") + (q.phone && q.touch_type === "call" ? " · " + esc(q.phone) : "") + "</div>" +
-      prev + "</div>";
+    return '<div class="bdc-row' + (open ? " open" : "") + '">' +
+      '<div class="bdc-row-top"><span class="bdc-kind ' + esc(q.touch_type) + '">' + esc(kind) + "</span>" +
+      '<div class="bdc-cell"><b>' + esc(q.contact_name || "Unnamed contact") + "</b><span>" + esc(q.company_name || "") + "</span></div>" +
+      '<div class="bdc-cell"><b class="why" title="' + esc(why) + '">' + esc(why) + "</b><span>" + meta + "</span></div>" +
+      '<div class="bdc-row-acts">' + acts + "</div></div>" + body + "</div>";
   }
 
-  function healthHtml(d) {
-    var runs = (d && d.runs) || {};
-    var rows = Object.keys(runs).map(function (j) {
-      var r = runs[j];
-      return "<tr><td>" + esc(j) + "</td><td>" + dot(r.ok ? "ok" : "err") + " " + ago(r.ran_at) + '</td><td class="mut">' + esc(r.note || "") + (r.counts ? " " + esc(JSON.stringify(r.counts)) : "") + "</td></tr>";
+  function pipelineHtml(d) {
+    var f = d.funnel || {};
+    var rows = (f.options || []).map(function (o) {
+      return '<div class="bdc-stage-row"><span>' + esc(o.label || o.value) + "</span><b>" + (o.count || 0) + "</b></div>";
     }).join("");
-    return '<div class="bdc-card"><h3>Automation health</h3>' +
-      (rows ? '<table class="bdc-tbl">' + rows + "</table>" : '<div class="bdc-empty">No jobs have run yet. The cadence engine runs daily, or press ▶ Run engine now.</div>') +
-      "</div>";
+    return '<div class="bdc-panel"><div class="bdc-ph"><h3>Pipeline</h3><a href="#" onclick="__bdView(\'program\');return false">Marketing programs</a></div>' +
+      '<div class="bdc-pb">' + (f.connected ? (rows || '<div class="bdc-empty">No program statuses found in HubSpot.</div>')
+        : '<div class="bdc-empty">Connect HubSpot to see who is at each stage.</div>') + "</div></div>";
   }
 
   function activityHtml(d) {
-    var a = (d && d.activity) || [];
+    var a = (d.activity || []).slice(0, 8);
     var rows = a.map(function (r) {
-      var verb = { sent: "Sent", done: "Done", skipped: "Skipped", failed: "FAILED" }[r.status] || r.status;
-      return "<tr><td>" + dot(r.status === "failed" ? "err" : "ok") + " " + esc(verb) + "</td><td>" + esc(r.touch_type) + " · " + esc(r.contact_name || "") + '</td><td class="mut">' + ago(r.sent_at) + "</td></tr>";
+      var verb = { sent: "Sent", done: "Done", skipped: "Skipped", failed: "Failed" }[r.status] || r.status;
+      return '<div class="bdc-act-row">' + dot(r.status === "failed" ? "err" : (r.status === "skipped" ? "off" : "ok")) +
+        "<span class=\"t\"><b>" + esc(verb) + "</b> " + esc(r.touch_type === "mail" ? "letter" : r.touch_type) + " · " + esc(r.contact_name || "") + "</span><em>" + ago(r.sent_at) + "</em></div>";
     }).join("");
-    return '<div class="bdc-card"><h3>Recent activity</h3>' +
-      (rows ? '<table class="bdc-tbl">' + rows + "</table>" : '<div class="bdc-empty">Nothing sent yet.</div>') +
-      "</div>";
+    return '<div class="bdc-panel"><div class="bdc-ph"><h3>Recent activity</h3></div><div class="bdc-pb">' +
+      (rows || '<div class="bdc-empty">Nothing sent yet.</div>') + "</div></div>";
+  }
+
+  function automationHtml(d, list) {
+    var runs = d.runs || {};
+    var worst = list.some(function (s) { return s[1] === "err"; }) ? "err" : (list.some(function (s) { return s[1] === "warn"; }) ? "warn" : "ok");
+    var cad = runs["bd-cadence"];
+    var parts = list.map(function (s) {
+      return "<tr><td>" + dot(s[1]) + " " + esc(s[0]) + '</td><td class="mut">' + s[2] + "</td></tr>";
+    }).join("");
+    var jobs = Object.keys(runs).map(function (j) {
+      var r = runs[j];
+      return "<tr><td>" + dot(r.ok ? "ok" : "err") + " " + esc(j) + '</td><td class="mut">' + ago(r.ran_at) + (r.note ? " · " + esc(r.note) : "") + (r.counts ? " · " + esc(JSON.stringify(r.counts)) : "") + "</td></tr>";
+    }).join("");
+    return '<details class="bdc-auto"' + (S.autoOpen ? " open" : "") + ' ontoggle="__bdAutoToggle(this)"><summary>' + dot(worst) +
+      "<span>Automation " + (worst === "ok" ? "is running normally" : (worst === "err" ? "needs attention" : "is partly set up")) +
+      (cad ? " · drafts last prepared " + ago(cad.ran_at) : "") + '</span><em>Details</em></summary>' +
+      '<div class="bdc-auto-body"><table class="bdc-tbl">' + parts + "</table>" +
+      (jobs ? '<h4>Job runs</h4><table class="bdc-tbl">' + jobs + "</table>" : "") +
+      '<p class="bdc-note">Emails send one at a time through Resend as personal mail. Marking a contact Responded in HubSpot pauses them, and the engine never touches paused, met, converted or do-not-contact records. The signal watcher runs daily at 7:13 AM and drafts at most one congratulations note per company every two weeks; negative news is flagged, never drafted.</p>' +
+      "</div></details>";
   }
 
   function renderOverview(el) {
     var d = S.data;
-    var head = viewHead("BD Command Center", "The machine does business development. You approve it over coffee.",
-      '<button class="bdc-btn" onclick="__bdLoad()">' + (S.loading ? "Loading…" : "⟳ Refresh") + "</button>" +
-      '<button class="bdc-btn pri" onclick="__bdRun(this)">▶ Run engine now</button>');
-    if (!d) { el.innerHTML = head + '<div class="bdc-card"><div class="bdc-empty">' + (S.loading ? "Loading the system…" : (S.err ? "Couldn't load: " + esc(S.err) : "")) + "</div></div>"; return; }
-
+    if (!d) {
+      el.innerHTML = viewHead(todayLabel(), S.loading ? "Loading your day…" : (S.err ? "Couldn't load: " + S.err : ""),
+        '<button class="bdc-btn" onclick="__bdLoad()">Refresh</button>');
+      return;
+    }
     var q = d.queue || [];
     var pendEmails = q.filter(function (x) { return x.touch_type === "email"; }).length;
-    var approveAll = pendEmails >= 2
-      ? '<button class="bdc-btn pri" style="margin-left:auto" onclick="__bdSendAll(this)">✓ Approve &amp; send all emails (' + pendEmails + ")</button>"
+    var list = statusList(d);
+    var broken = list.filter(function (s) { return s[1] === "err"; });
+
+    var head = '<div class="bdc-head"><div><h1>' + esc(todayLabel()) + '</h1><div class="sub">' + summaryHtml(q) + "</div></div>" +
+      '<div class="bdc-actions">' +
+      '<button class="bdc-btn" onclick="__bdLoad()">' + (S.loading ? "Loading…" : "Refresh") + "</button>" +
+      '<button class="bdc-btn" onclick="__bdRun(this)" title="Draft any touches that are due now">Prepare drafts now</button>' +
+      (pendEmails >= 2 ? '<button class="bdc-btn pri" onclick="__bdSendAll(this)">Approve all emails (' + pendEmails + ")</button>" : "") +
+      "</div></div>";
+
+    var alert = broken.length
+      ? '<div class="bdc-alert">' + broken.map(function (s) { return "<div><b>" + esc(s[0]) + ":</b> " + s[2] + "</div>"; }).join("") + "</div>"
       : "";
-    var queueCard = '<div class="bdc-card"><div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><h3 style="margin:0">Today’s queue — ' + q.length + " touch" + (q.length === 1 ? "" : "es") + " waiting</h3>" + approveAll + "</div>" +
-      (q.length ? '<div class="bdc-q">' + q.map(queueItemHtml).join("") + "</div>"
-        : '<div class="bdc-empty">Queue is clear. The engine drafts due touches every morning — to start someone, set their Marketing Program Status to active with a Next Touch Date in HubSpot, then ▶ Run engine now.</div>') +
+
+    var queue = '<div class="bdc-panel"><div class="bdc-ph"><h3>Today’s touches</h3><span class="bdc-mut">' + (q.length ? plural(q.length, "touch") + " waiting" : "") + "</span></div>" +
+      (q.length ? q.map(queueItemHtml).join("")
+        : '<div class="bdc-pb"><div class="bdc-empty"><b>You’re clear for today.</b><br>Drafts are prepared every morning for anyone due a touch. To start someone, set their Marketing Program Status to active with a Next Touch Date in HubSpot, then choose Prepare drafts now.</div></div>') +
       "</div>";
 
-    el.innerHTML = head + mapHtml(d) + queueCard + funnelHtml(d) +
-      '<div class="bdc-cols">' + healthHtml(d) + activityHtml(d) + "</div>" +
-      '<div class="bdc-note">Emails send 1:1 through Resend as real personal mail (no blast headers). Replies pause a contact the moment you mark their status Responded in HubSpot — the engine never touches paused, met, converted, or do-not-contact records. The signal watcher runs daily at 7:13 AM (alert feeds + birthdays + award lists → congrats drafts, capped at one per company per two weeks; negative news is flagged, never drafted). The newsletter assembles from your clips the first week of each month (Phase 3).</div>';
+    el.innerHTML = head + alert + statsHtml(d) +
+      '<div class="bdc-today"><div>' + queue + '</div><div class="bdc-side">' + pipelineHtml(d) + activityHtml(d) + "</div></div>" +
+      automationHtml(d, list);
   }
 
   /* ---------------- render: newsletter (issue portal) ---------------- */
@@ -1495,7 +1578,7 @@
 
   function renderNewsletter(el) {
     var head = viewHead("Newsletter", "The whole publication lives here — plan issues ahead, build the current one, and keep the archive.",
-      '<button class="bdc-btn" onclick="__bdReloadForce()">⟳ Refresh</button>');
+      '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
     if (S.clipsErr === "signin") { el.innerHTML = head + signinCard(); return; }
     if (!S.issue) S.issue = nextIssueKey();
 
@@ -1599,7 +1682,7 @@
       var a = assetById(t.asset_id);
       body = '<div class="bdc-prev">' + (t.subject ? '<span class="sj">' + esc(t.subject) + "</span>" : "") + esc(t.body || "") + "</div>" +
         (a ? '<div class="bdc-attach"><span class="bdc-clip-tag">attached</span>' + esc(a.name) +
-          (a.file_path ? ' · <a onclick="__bdAssetOpen(\'' + esc(a.file_path) + "')\">open</a>" : ' · <span style="color:var(--ink-faint,#8A93A0)">no file uploaded yet</span>') + "</div>" : "") +
+          (a.file_path ? ' · <a onclick="__bdAssetOpen(\'' + esc(a.file_path) + "')\">open</a>" : ' · <span style="color:var(--ink-faint,#6B7480)">no file uploaded yet</span>') + "</div>" : "") +
         (editable ? '<div class="bdc-item-act"><button class="bdc-btn" onclick="__bdTplEdit(\'' + t.id + "')\">Edit</button></div>" : "");
     }
     return '<div class="bdc-tlstep ' + p.type + '">' +
@@ -1655,7 +1738,7 @@
     if (S.progDetail) {
       var headD = viewHead("10-Step Cold Outreach", "The program itself — retitle a touch, move it to a different day, swap its type, attach a piece, add or remove steps.",
         '<button class="bdc-btn" onclick="__bdProgBack()">← All programs</button>' +
-        '<button class="bdc-btn" onclick="__bdReloadForce()">⟳ Refresh</button>');
+        '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
       if (S.tplErr === "signin") { el.innerHTML = headD + signinCard(); return; }
       if (S.templates === null) { el.innerHTML = headD + '<div class="bdc-card"><div class="bdc-empty">' + (S.tplErr ? esc(S.tplErr) : "Loading the program…") + "</div></div>"; return; }
       var st = planSteps();
@@ -1665,7 +1748,7 @@
     }
 
     var head = viewHead("Marketing Programs", "The programs we run people through. HubSpot is the control panel — click a name to change their status there.",
-      '<button class="bdc-btn" onclick="__bdReloadForce()">⟳ Refresh</button>');
+      '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
     if (S.programErr === "signin") { el.innerHTML = head + signinCard(); return; }
 
     var progCard = '<div class="bdc-card"><h3>Programs</h3><div class="bdc-proggrid">' +
@@ -1708,7 +1791,7 @@
   /* ---------------- render: signals ---------------- */
   function renderSignals(el) {
     var head = viewHead("Signals", "The alert feeds the 7:13 AM watcher reads, and everything it has caught.",
-      '<button class="bdc-btn" onclick="__bdReloadForce()">⟳ Refresh</button>');
+      '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
     if (S.sigErr === "signin") { el.innerHTML = head + signinCard(); return; }
 
     var addCard = '<div class="bdc-card"><h3>Register a Google Alert feed</h3>' +
@@ -1757,7 +1840,7 @@
       }).join("");
       return '<div class="bdc-asset"><div class="bdc-edit" style="margin-top:0">' +
         '<input id="bdcAsNm-' + a.id + '" value="' + esc(a.name) + '" placeholder="Name" style="margin-top:0" />' +
-        '<select id="bdcAsCt-' + a.id + '" style="width:100%;box-sizing:border-box;border:1px solid var(--line-2,#D2CCBF);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:#fff;margin-top:8px">' + cats + "</select>" +
+        '<select id="bdcAsCt-' + a.id + '" style="width:100%;box-sizing:border-box;border:1px solid var(--line-2,#D5D9DE);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:#fff;margin-top:8px">' + cats + "</select>" +
         '<input id="bdcAsDe-' + a.id + '" value="' + esc(a.description || "") + '" placeholder="What it is / when you send it" />' +
         (isEmail ? '<input id="bdcAsSj-' + a.id + '" value="' + esc(a.subject || "") + '" placeholder="Subject line" />' +
           '<textarea id="bdcAsBo-' + a.id + '" placeholder="Copy — merge fields welcome">' + esc(a.body || "") + "</textarea>" : "") +
@@ -1785,7 +1868,7 @@
 
   function renderTemplates(el) {
     var head = viewHead("Templates", "Two kinds: the cadence PROGRAMS (step sequences the engine runs) and the ASSET library — the collateral you mail and the reusable emails you send by hand.",
-      '<button class="bdc-btn" onclick="__bdReloadForce()">⟳ Refresh</button>');
+      '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
     if (S.assetErr === "signin") { el.innerHTML = head + signinCard(); return; }
 
     var progCard = '<div class="bdc-card"><h3>Cadence programs</h3><div class="bdc-proggrid">' +
@@ -1850,7 +1933,7 @@
 
   function renderProposals(el) {
     var head = viewHead("Proposals", "Your templated proposals — the reusable documents you send. Live deal proposals stay on their deal.",
-      '<button class="bdc-btn" onclick="__bdReloadForce()">⟳ Refresh</button>');
+      '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
     if (S.propErr === "signin") { el.innerHTML = head + signinCard(); return; }
 
     var list = S.props;
@@ -1902,7 +1985,7 @@
     if (!editing) return main;
 
     var flags = ["OK", "DM Outside LA", "DM International", "Unclear"];
-    return main + '<tr><td colspan="7" style="background:var(--paper,#F7F5F0)"><div class="bdc-rowedit">' +
+    return main + '<tr><td colspan="7" style="background:var(--paper,#FFFFFF)"><div class="bdc-rowedit">' +
       '<div><label>Company</label><input id="bdcDCo-' + i + '" value="' + esc(r.company) + '" /></div>' +
       '<div><label>Suite</label><input id="bdcDSuite-' + i + '" value="' + esc(r.suite || "") + '" /></div>' +
       '<div><label>Domain</label><input id="bdcDDom-' + i + '" value="' + esc(r.domain || "") + '" placeholder="acme.com" /></div>' +
@@ -1916,7 +1999,7 @@
       "</div>" +
       (r.sources && r.sources.length
         ? '<div class="bdc-note" style="margin:6px 0 0">Sources: ' + r.sources.map(function (u) {
-            return '<a href="' + esc(u) + '" target="_blank" rel="noopener" style="color:var(--accent,#2D6E7E)">' + esc(u.replace(/^https?:\/\/(www\.)?/, "").slice(0, 48)) + "</a>";
+            return '<a href="' + esc(u) + '" target="_blank" rel="noopener" style="color:var(--accent,#1F4FD8)">' + esc(u.replace(/^https?:\/\/(www\.)?/, "").slice(0, 48)) + "</a>";
           }).join(" · ") + "</div>"
         : "") +
       '<div class="bdc-item-act"><button class="bdc-btn pri" onclick="__bdRowSave(' + i + ',this)">Save row</button>' +
@@ -2005,7 +2088,7 @@
 
   function renderDirectory(el) {
     var head = viewHead("Directory Scan", "Photograph a lobby tenant board. Claude reads every name, researches the companies, and hands back a list that imports straight into HubSpot.",
-      '<button class="bdc-btn" onclick="__bdReloadForce()">⟳ Refresh</button>');
+      '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
     if (S.scanErr === "signin") { el.innerHTML = head + signinCard(); return; }
 
     var thumbs = dirPhotos.length
@@ -2029,7 +2112,7 @@
       '<input id="bdcScanAddr" class="wide" placeholder="Street address — e.g. 2425 Olympic Blvd, Santa Monica, CA 90404" />' +
       '<input id="bdcScanNote" class="wide" placeholder="Anything the photo can\'t say (optional) — e.g. “lobby board only, floors 2–4 have their own”" />' +
       '<div class="bdc-drop">' +
-      '<label class="bdc-btn pri" style="display:inline-block">📷 Add directory photo' +
+      '<label class="bdc-btn pri" style="display:inline-block">Add directory photo' +
       '<input type="file" accept="image/*" multiple style="display:none" onchange="__bdAddPhotos(this)" /></label>' +
       '<div class="hint">Up to four photos, 8 MB each. Shoot the board straight-on and close enough to read the smallest suite number — that\'s the whole game.</div>' +
       thumbs + "</div>" +
@@ -2064,7 +2147,7 @@
 
   function renderProspects(el) {
     var head = viewHead("Prospects", "Every company you've read off a directory board, in one list — who they are, which building, and what's still missing before they're worth importing.",
-      '<button class="bdc-btn" onclick="__bdReloadForce()">⟳ Refresh</button>');
+      '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
     if (S.scanErr === "signin") { el.innerHTML = head + signinCard(); return; }
     if (S.scans === null) { el.innerHTML = head + '<div class="bdc-card"><div class="bdc-empty">Loading…</div></div>'; return; }
 
@@ -2130,7 +2213,7 @@
   /* ---------------- render: renewal window ---------------- */
   function renderRenewals(el) {
     var head = viewHead("Renewal Window", "Who is inside " + RENEWAL_MONTHS + " months of lease expiration — the moment a tenant-rep conversation is worth starting.",
-      '<button class="bdc-btn" onclick="__bdReloadForce()">' + (S.tenLoading ? "Loading…" : "⟳ Refresh") + "</button>");
+      '<button class="bdc-btn" onclick="__bdReloadForce()">' + (S.tenLoading ? "Loading…" : "Refresh") + "</button>");
     if (S.tenErr === "signin") { el.innerHTML = head + signinCard(); return; }
     if (S.tenErr) { el.innerHTML = head + '<div class="bdc-card"><div class="bdc-empty">Couldn\'t read the tenant grid: ' + esc(S.tenErr) + "</div></div>"; return; }
     if (!S.ten) { el.innerHTML = head + '<div class="bdc-card"><div class="bdc-empty">Reading lease dates from HubSpot…</div></div>'; return; }

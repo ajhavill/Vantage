@@ -6,7 +6,7 @@
 <title>Vantage — Building</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
 <link rel="stylesheet" href="assets/vantage.css"/>
@@ -15,16 +15,16 @@
   .bd-topbar{position:sticky;top:0;z-index:900;display:flex;align-items:center;gap:16px;
     padding:11px 22px;background:rgba(252,251,248,.92);backdrop-filter:saturate(1.4) blur(8px);
     border-bottom:1px solid var(--line)}
-  .bd-back{display:inline-flex;align-items:center;gap:7px;font:600 13px Inter;color:var(--ink);
+  .bd-back{display:inline-flex;align-items:center;gap:7px;font:600 13px Hanken Grotesk;color:var(--ink);
     background:var(--paper-2);border:1px solid var(--line-2);border-radius:9px;padding:8px 13px;cursor:pointer}
   .bd-back:hover{border-color:var(--ink-soft)}
   .bd-back svg{transform:rotate(180deg)}
-  .bd-logo{font:800 19px/1 'Bricolage Grotesque',sans-serif;color:var(--ink);letter-spacing:-.01em}
+  .bd-logo{font:800 19px/1 'Hanken Grotesk',sans-serif;color:var(--ink);letter-spacing:-.01em}
   .bd-logo .dot{color:var(--accent)}
-  .bd-crumb{margin-left:auto;font:600 12.5px Inter;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+  .bd-crumb{margin-left:auto;font:600 12.5px Hanken Grotesk;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
   #viewDetail.detail{height:calc(100vh - 57px)}
-  .bd-load{display:flex;align-items:center;justify-content:center;height:60vh;font:600 15px Inter;color:var(--ink-faint)}
-  .bd-manage{display:inline-flex;align-items:center;gap:6px;font:600 12.5px Inter;color:#fff;
+  .bd-load{display:flex;align-items:center;justify-content:center;height:60vh;font:600 15px Hanken Grotesk;color:var(--ink-faint)}
+  .bd-manage{display:inline-flex;align-items:center;gap:6px;font:600 12.5px Hanken Grotesk;color:#fff;
     background:var(--accent);border:0;border-radius:9px;padding:8px 13px;cursor:pointer}
   .bd-manage:hover{filter:brightness(.94)}
   @media(max-width:900px){#viewDetail.detail{height:auto}.bd-crumb{display:none}}
@@ -39,35 +39,35 @@
   .mm{width:min(560px,100%);background:var(--paper-2);border:1px solid var(--line);border-radius:16px;
     box-shadow:0 30px 80px rgba(0,0,0,.4);overflow:hidden}
   .mm-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
-  .mm-h h3{font:800 17px 'Bricolage Grotesque',sans-serif;color:var(--ink);margin:0}
+  .mm-h h3{font:800 17px 'Hanken Grotesk',sans-serif;color:var(--ink);margin:0}
   .mm-h .x{font-size:22px;line-height:1;color:var(--ink-soft);background:none;border:0;cursor:pointer}
   .mm-body{padding:16px 20px 20px;display:flex;flex-direction:column;gap:18px}
   .mm-up{border:1px solid var(--line);border-radius:12px;padding:13px 14px;background:var(--paper)}
-  .mm-up-h{font:700 12px Inter;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-soft);margin-bottom:9px}
-  .mm-up input[type=file]{font:500 12px Inter;color:var(--ink-soft);width:100%;margin-bottom:8px}
-  .mm-up input[type=text]{width:100%;font:500 13px Inter;padding:8px 10px;border:1px solid var(--line-2);
+  .mm-up-h{font:700 12px Hanken Grotesk;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-soft);margin-bottom:9px}
+  .mm-up input[type=file]{font:500 12px Hanken Grotesk;color:var(--ink-soft);width:100%;margin-bottom:8px}
+  .mm-up input[type=text]{width:100%;font:500 13px Hanken Grotesk;padding:8px 10px;border:1px solid var(--line-2);
     border-radius:8px;background:var(--paper-2);color:var(--ink);margin-bottom:8px}
-  .mm-btn{font:600 12.5px Inter;color:#fff;background:var(--accent);border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+  .mm-btn{font:600 12.5px Hanken Grotesk;color:#fff;background:var(--accent);border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
   .mm-btn:disabled{opacity:.5;cursor:default}
   .mm-existing{display:flex;flex-direction:column;gap:6px}
   .mm-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--paper)}
   .mm-row .thumb{width:40px;height:30px;border-radius:5px;object-fit:cover;background:var(--line);flex:none}
-  .mm-row .k{font:600 10px Inter;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-faint);flex:none;width:64px}
-  .mm-row .nm{font:500 12.5px Inter;color:var(--ink);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .mm-row .del{font:600 11px Inter;color:#c0392b;background:none;border:0;cursor:pointer;flex:none}
-  .mm-empty{font:500 12px Inter;color:var(--ink-faint);padding:4px 2px}
-  .mm-status{font:500 12px Inter;color:var(--ink-soft);min-height:16px}
+  .mm-row .k{font:600 10px Hanken Grotesk;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-faint);flex:none;width:64px}
+  .mm-row .nm{font:500 12.5px Hanken Grotesk;color:var(--ink);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mm-row .del{font:600 11px Hanken Grotesk;color:#c0392b;background:none;border:0;cursor:pointer;flex:none}
+  .mm-empty{font:500 12px Hanken Grotesk;color:var(--ink-faint);padding:4px 2px}
+  .mm-status{font:500 12px Hanken Grotesk;color:var(--ink-soft);min-height:16px}
   .mm-status.err{color:#c0392b}
   /* finalized proposals filed under this building (broker-only via RLS) */
   .bp-row{border:1px solid var(--line);border-radius:11px;background:var(--paper-2);padding:12px 14px;margin-bottom:10px}
   .bp-h{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-  .bp-c{font:700 14px 'Bricolage Grotesque';color:var(--ink)}
-  .bp-t{font:500 12.5px Inter;color:var(--ink-soft)}
-  .bp-d{font:500 11.5px Inter;color:var(--ink-faint);margin-left:auto}
+  .bp-c{font:700 14px 'Hanken Grotesk';color:var(--ink)}
+  .bp-t{font:500 12.5px Hanken Grotesk;color:var(--ink-soft)}
+  .bp-d{font:500 11.5px Hanken Grotesk;color:var(--ink-faint);margin-left:auto}
   .bp-a{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}
-  .bp-dl{font:600 12px Inter;color:var(--accent);text-decoration:none;cursor:pointer}
+  .bp-dl{font:600 12px Hanken Grotesk;color:var(--accent);text-decoration:none;cursor:pointer}
   .bp-dl:hover{text-decoration:underline}
-  .bp-none{font:500 12px Inter;color:var(--ink-faint)}
+  .bp-none{font:500 12px Hanken Grotesk;color:var(--ink-faint)}
 </style>
 </head>
 <body>

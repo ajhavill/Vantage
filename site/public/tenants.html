@@ -6,29 +6,29 @@
 <title>Vantage — Tenants</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/vantage.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
 <style>
   /* ---- Tenants module (reuses vantage.css tokens) ---- */
-  .navlink{font:600 12.5px Inter;color:var(--ink-soft);text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+  .navlink{font:600 12.5px Hanken Grotesk;color:var(--ink-soft);text-decoration:none;display:inline-flex;align-items:center;gap:6px}
   .navlink:hover{color:var(--accent)}
   .wrap{max-width:1240px;margin:0 auto;padding:20px}
   .vhead{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:14px;flex-wrap:wrap}
-  .vhead h1{font:800 22px 'Bricolage Grotesque';color:var(--ink)}
+  .vhead h1{font:800 22px 'Hanken Grotesk';color:var(--ink)}
   .vhead .sub{font-size:12.5px;color:var(--ink-faint);margin-top:3px}
 
   /* mode toggle */
   .modetog{display:inline-flex;border:1px solid var(--line-2);border-radius:999px;overflow:hidden;background:var(--paper-2)}
-  .modetog button{font:600 12px Inter;color:var(--ink-soft);background:none;border:0;padding:7px 15px;cursor:pointer}
+  .modetog button{font:600 12px Hanken Grotesk;color:var(--ink-soft);background:none;border:0;padding:7px 15px;cursor:pointer}
   .modetog button.on{background:var(--building);color:#fff}
 
   /* controls */
   .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
-  .controls input[type=search],.controls select{font:500 13px Inter;padding:8px 11px;border:1px solid var(--line-2);border-radius:9px;background:var(--paper-2);color:var(--ink)}
+  .controls input[type=search],.controls select{font:500 13px Hanken Grotesk;padding:8px 11px;border:1px solid var(--line-2);border-radius:9px;background:var(--paper-2);color:var(--ink)}
   .controls input[type=search]{min-width:210px}
-  .ctlbtn{font:600 12px Inter;color:var(--ink-soft);background:var(--paper-2);border:1px solid var(--line-2);border-radius:9px;padding:8px 12px;cursor:pointer}
+  .ctlbtn{font:600 12px Hanken Grotesk;color:var(--ink-soft);background:var(--paper-2);border:1px solid var(--line-2);border-radius:9px;padding:8px 12px;cursor:pointer}
   .ctlbtn:hover{border-color:var(--accent);color:var(--accent)}
 
   /* layout split */
@@ -38,13 +38,13 @@
   .panel{background:var(--paper-2);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 
   /* ops table */
-  table.tt{width:100%;border-collapse:collapse;font:500 12.5px Inter}
-  table.tt th{position:sticky;top:0;background:var(--paper);text-align:left;font:600 10.5px Inter;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-faint);padding:10px 10px;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap}
+  table.tt{width:100%;border-collapse:collapse;font:500 12.5px Hanken Grotesk}
+  table.tt th{position:sticky;top:0;background:var(--paper);text-align:left;font:600 10.5px Hanken Grotesk;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-faint);padding:10px 10px;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap}
   table.tt th .ar{color:var(--accent)}
   table.tt td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle;color:var(--ink)}
   table.tt tr{cursor:pointer}
-  table.tt tr:hover td{background:rgba(45,110,126,.05)}
-  .tname{font:700 13px 'Bricolage Grotesque';color:var(--ink)}
+  table.tt tr:hover td{background:rgba(31,79,216,.05)}
+  .tname{font:700 13px 'Hanken Grotesk';color:var(--ink)}
   .tsub{font-size:11px;color:var(--ink-faint)}
   .mono{font-family:'JetBrains Mono';font-size:11.5px}
 
@@ -56,23 +56,23 @@
 
   /* chips */
   .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
-  .tchip{font:600 10.5px Inter;border-radius:999px;padding:2px 8px;border:1px solid;white-space:nowrap}
+  .tchip{font:600 10.5px Hanken Grotesk;border-radius:999px;padding:2px 8px;border:1px solid;white-space:nowrap}
   .tchip.hot{color:#8f2f24;background:rgba(201,84,63,.12);border-color:rgba(201,84,63,.35)}
   .tchip.warn{color:#8a5a12;background:rgba(192,138,45,.13);border-color:rgba(192,138,45,.36)}
-  .tchip.info{color:#1f5561;background:rgba(45,110,126,.12);border-color:rgba(45,110,126,.34)}
-  .renew{font:700 10px Inter;letter-spacing:.03em;text-transform:uppercase;color:#256b4e;background:rgba(63,143,107,.14);border:1px solid rgba(63,143,107,.4);border-radius:999px;padding:2px 8px}
+  .tchip.info{color:#1f5561;background:rgba(31,79,216,.12);border-color:rgba(31,79,216,.34)}
+  .renew{font:700 10px Hanken Grotesk;letter-spacing:.03em;text-transform:uppercase;color:#256b4e;background:rgba(63,143,107,.14);border:1px solid rgba(63,143,107,.4);border-radius:999px;padding:2px 8px}
 
   /* pitch mode */
   .pitchhead{background:linear-gradient(135deg,var(--building),#0f1b31);color:#fff;border-radius:16px;padding:26px 28px;margin-bottom:16px}
-  .pitchhead .ttl{font:800 26px 'Bricolage Grotesque'}
-  .pitchhead .sb{font:500 13.5px Inter;color:rgba(255,255,255,.72);margin-top:6px;max-width:640px}
+  .pitchhead .ttl{font:800 26px 'Hanken Grotesk'}
+  .pitchhead .sb{font:500 13.5px Hanken Grotesk;color:rgba(255,255,255,.72);margin-top:6px;max-width:640px}
   .pitchhead .stats{display:flex;gap:26px;margin-top:18px;flex-wrap:wrap}
-  .pitchhead .stat .n{font:800 24px 'Bricolage Grotesque'}
-  .pitchhead .stat .l{font:600 10.5px Inter;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.6)}
+  .pitchhead .stat .n{font:800 24px 'Hanken Grotesk'}
+  .pitchhead .stat .l{font:600 10.5px Hanken Grotesk;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.6)}
   .pcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
   .pcard{background:var(--paper-2);border:1px solid var(--line);border-radius:13px;padding:14px;cursor:pointer;transition:border-color .14s,box-shadow .14s,transform .14s}
   .pcard:hover{border-color:var(--accent);box-shadow:var(--shadow);transform:translateY(-1px)}
-  .pcard .pn{font:700 15px 'Bricolage Grotesque';color:var(--ink)}
+  .pcard .pn{font:700 15px 'Hanken Grotesk';color:var(--ink)}
   .pcard .pi{font-size:11.5px;color:var(--ink-faint);margin-top:1px}
   .pcard .prow{display:flex;justify-content:space-between;align-items:center;margin-top:11px;font-size:12px;color:var(--ink-soft)}
   .pcard .prow b{color:var(--ink);font-weight:600}
@@ -87,20 +87,20 @@
   .drawer.on{transform:none}
   .drawer .dh{display:flex;justify-content:space-between;align-items:flex-start;padding:20px 20px 12px;border-bottom:1px solid var(--line)}
   .drawer .dbody{padding:18px 20px 40px}
-  .drawer .x{font:600 18px Inter;color:var(--ink-faint);background:none;border:0;cursor:pointer;line-height:1}
+  .drawer .x{font:600 18px Hanken Grotesk;color:var(--ink-faint);background:none;border:0;cursor:pointer;line-height:1}
   .kv{display:grid;grid-template-columns:132px 1fr;gap:6px 12px;font-size:12.5px;margin:12px 0}
   .kv .k{color:var(--ink-faint);font-weight:600}
   .kv .v{color:var(--ink)}
-  .sect{font:600 10.5px Inter;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-faint);margin:20px 0 8px}
+  .sect{font:600 10.5px Hanken Grotesk;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-faint);margin:20px 0 8px}
   .snapform{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
-  .snapform input{font:500 13px Inter;padding:8px 10px;border:1px solid var(--line-2);border-radius:8px;background:var(--paper-2);width:110px}
-  .snapform button{font:600 12px Inter;color:#fff;background:var(--building);border:0;border-radius:8px;padding:9px 14px;cursor:pointer}
-  .loading{padding:40px;text-align:center;color:var(--ink-faint);font:500 13px Inter}
+  .snapform input{font:500 13px Hanken Grotesk;padding:8px 10px;border:1px solid var(--line-2);border-radius:8px;background:var(--paper-2);width:110px}
+  .snapform button{font:600 12px Hanken Grotesk;color:#fff;background:var(--building);border:0;border-radius:8px;padding:9px 14px;cursor:pointer}
+  .loading{padding:40px;text-align:center;color:var(--ink-faint);font:500 13px Hanken Grotesk}
   .muted{color:var(--ink-faint)}
   .pending{max-width:560px;margin:48px auto;text-align:center;background:var(--paper-2);border:1px solid var(--line);border-radius:16px;padding:38px 30px}
   .pending .pi{font-size:32px}
-  .pending h2{font:800 20px 'Bricolage Grotesque';color:var(--ink);margin:12px 0 8px}
-  .pending p{font:500 13.5px/1.6 Inter;color:var(--ink-soft);margin:0 auto;max-width:460px}
+  .pending h2{font:800 20px 'Hanken Grotesk';color:var(--ink);margin:12px 0 8px}
+  .pending p{font:500 13.5px/1.6 Hanken Grotesk;color:var(--ink-soft);margin:0 auto;max-width:460px}
 </style>
 </head>
 <body>
@@ -268,7 +268,7 @@ window.TEN = (function(){
     cluster=L.markerClusterGroup({maxClusterRadius:44});
     map.addLayer(cluster);
   }
-  function scoreColor(s){ return s>=67?'#C9543F':(s>=34?'#C08A2D':'#2D6E7E'); }
+  function scoreColor(s){ return s>=67?'#C9543F':(s>=34?'#C08A2D':'#1F4FD8'); }
   function drawMap(rows){
     if(!cluster) return;
     cluster.clearLayers();
@@ -281,9 +281,9 @@ window.TEN = (function(){
       var col=scoreColor(top);
       var icon=L.divIcon({className:'', iconSize:[18,18], html:'<div style="width:16px;height:16px;border-radius:50%;background:'+col+';border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.35)"></div>'});
       var m=L.marker([b.lat,b.lng],{icon:icon});
-      var pop='<b style="font:700 13px Bricolage Grotesque">'+esc(b.name)+'</b><br><span style="font:500 11px Inter;color:#8A93A0">'+esc(b.addr||'')+'</span><hr style="border:0;border-top:1px solid #E2DDD2;margin:6px 0">'
+      var pop='<b style="font:700 13px Hanken Grotesk">'+esc(b.name)+'</b><br><span style="font:500 11px Hanken Grotesk;color:#6B7480">'+esc(b.addr||'')+'</span><hr style="border:0;border-top:1px solid #EBEDF0;margin:6px 0">'
         + list.sort(function(a,c){return c.propensity.score-a.propensity.score;}).map(function(t){
-            return '<div style="font:500 12px Inter;margin:2px 0"><span style="display:inline-block;width:22px;font:700 11px JetBrains Mono;color:'+scoreColor(t.propensity.score)+'">'+t.propensity.score+'</span> '+esc(t.name)+(t.renewalFlag?' <span style="color:#3F8F6B">●</span>':'')+'</div>';
+            return '<div style="font:500 12px Hanken Grotesk;margin:2px 0"><span style="display:inline-block;width:22px;font:700 11px JetBrains Mono;color:'+scoreColor(t.propensity.score)+'">'+t.propensity.score+'</span> '+esc(t.name)+(t.renewalFlag?' <span style="color:#3F8F6B">●</span>':'')+'</div>';
           }).join('');
       m.bindPopup(pop);
       cluster.addLayer(m); pts.push([b.lat,b.lng]);
