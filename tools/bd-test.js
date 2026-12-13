@@ -174,5 +174,67 @@ eq(a.next_touch_date, "2026-07-25", "same-day steps still advance at least one d
 a = bd.advance(1, null, TODAY);
 eq(a.next_touch_date, "2026-08-01", "null steps falls back to the default program");
 
+/* ---------- prospect roster (prospect_enrollments -> queue rows) ---------- */
+const P_STEPS = bd.stepsFrom([
+  { step: 1, day_offset: 1, touch_type: "mail", label: "Letter", body: "Letter to {{first_name}} at {{company}}, {{building}} Suite {{suite}}" },
+  { step: 2, day_offset: 8, touch_type: "call", label: "Call", body: "Call {{first_name}}" },
+  { step: 3, day_offset: 15, touch_type: "email", label: "Email", subject: "{{company}} in {{submarket}}", body: "Hi {{first_name}}" }
+]);
+function enr(over) {
+  return Object.assign({
+    id: "e1", contact_id: "c1", company_id: "co1", tenancy_id: "t1", status: "active", step: 0, next_touch_date: "2026-07-24",
+    contact: { full_name: "Pat Example", first_name: "Pat", last_name: "Example", work_email: "pat@example.com", mobile_phone: "555-0100", do_not_call: false, do_not_mail: false },
+    company: { name: "Acme Staffing Group", status: "prospect" },
+    tenancy: { suite: "400", building: { address: "100 Main St", city: "Springfield", submarket: "Downtown" } }
+  }, over || {});
+}
+
+let pp = bd.planProspectTouches([enr()], P_STEPS, TODAY);
+ok(pp.rows.length === 1 && pp.rows[0].touch_type === "mail", "a new enrollment drafts step 1");
+eq(pp.rows[0].body, "Letter to Pat at Acme Staffing Group, 100 Main St Suite 400", "prospect merge fields fill from contact, company and building");
+ok(pp.rows[0].enrollment_id === "e1" && pp.rows[0].prospect_contact_id === "c1" && pp.rows[0].hs_contact_id === null, "row points at the enrollment, not HubSpot");
+eq(pp.rows[0].dedup_key, "p:c1|1|2026-07-24", "prospect dedup key is namespaced away from HubSpot ids");
+eq(pp.rows[0].step_label, "Step 1/3 — Letter", "step label counts against the program length");
+
+pp = bd.planProspectTouches([enr({ next_touch_date: "2026-07-25" })], P_STEPS, TODAY);
+ok(pp.rows.length === 0 && pp.skipped[0].why === "not due", "a future start date is not drafted yet");
+
+pp = bd.planProspectTouches([enr({ status: "responded" })], P_STEPS, TODAY);
+ok(pp.rows.length === 0 && /not active/.test(pp.skipped[0].why), "anyone who is not active is left alone");
+
+pp = bd.planProspectTouches([enr({ company: { name: "Acme Staffing Group", status: "do_not_contact" } })], P_STEPS, TODAY);
+ok(pp.rows.length === 0, "a do-not-contact company never gets a touch");
+
+// step 1 done; the call can't be made -> the engine passes over it to the email
+pp = bd.planProspectTouches([enr({ step: 1, contact: { full_name: "Pat Example", first_name: "Pat", work_email: "pat@example.com", do_not_call: true, mobile_phone: "555-0100" } })], P_STEPS, TODAY);
+ok(pp.rows.length === 1 && pp.rows[0].touch_type === "email" && pp.rows[0].step === 3, "do-not-call passes over the call to the next deliverable step");
+eq(pp.rows[0].subject, "Acme Staffing Group in Downtown", "email subject is merged");
+
+pp = bd.planProspectTouches([enr({ step: 1, contact: { full_name: "Pat Example" } })], P_STEPS, TODAY);
+ok(pp.rows.length === 0 && pp.complete[0] === "e1", "no phone and no email after the letter -> nothing left, enrollment closes");
+
+pp = bd.planProspectTouches([enr({ step: 3 })], P_STEPS, TODAY);
+ok(pp.rows.length === 0 && pp.complete.length === 1, "a finished program closes instead of drafting");
+
+pp = bd.planProspectTouches([enr({ contact: { full_name: "Pat Example", do_not_mail: true, work_email: "pat@example.com" } })], P_STEPS, TODAY);
+ok(pp.rows[0].touch_type === "email", "do-not-mail with no phone starts at the email");
+
+eq(bd.stepBlocked({ type: "email" }, {}), "no email on file", "stepBlocked names the reason");
+eq(bd.stepBlocked({ type: "mail" }, {}), null, "mail needs nothing beyond not being opted out");
+
+/* ---------- picking who to enroll ---------- */
+eq(bd.pickContact([]), null, "no contacts -> nobody to enroll");
+ok(bd.pickContact([{ id: "a", work_email: "a@example.com", mobile_phone: "1" }, { id: "b", is_lease_dm: true }]).id === "b", "the lease decision-maker wins over a better-covered contact");
+ok(bd.pickContact([{ id: "a" }, { id: "b", work_email: "b@example.com" }]).id === "b", "otherwise the most reachable contact wins");
+
+/* ---------- start-date spreading (bd-prospects) ---------- */
+const startDate = require("../site/netlify/functions/bd-prospects.js")._startDate;
+const FRI = new Date("2026-07-24T00:00:00Z"); // a Friday
+eq(startDate(FRI, 0, 15), "2026-07-24", "the first batch starts today");
+eq(startDate(FRI, 14, 15), "2026-07-24", "15 per day: the 15th is still today");
+eq(startDate(FRI, 15, 15), "2026-07-27", "the 16th rolls past the weekend to Monday");
+eq(startDate(FRI, 45, 15), "2026-07-29", "batches continue one weekday at a time");
+eq(startDate(new Date("2026-07-25T00:00:00Z"), 0, 15), "2026-07-27", "a weekend start moves to Monday");
+
 console.log(failed ? "\n" + failed + "/" + n + " FAILED" : "\nAll " + n + " assertions passed.");
 process.exit(failed ? 1 : 0);
