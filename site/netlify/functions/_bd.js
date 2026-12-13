@@ -153,4 +153,105 @@ function advance(pos, steps, today) {
   };
 }
 
-module.exports = { DEFAULT_STEPS: DEFAULT_STEPS, stepsFrom: stepsFrom, isPaused: isPaused, mergeTemplate: mergeTemplate, planTouches: planTouches, advance: advance, toDate: toDate, iso: iso, addDays: addDays };
+/* ------------------------------------------------------------------------
+ * Prospect-driven outreach (prospect_enrollments instead of HubSpot fields).
+ * Same step contract: enrollment.step = position of the last COMPLETED step.
+ * ---------------------------------------------------------------------- */
+
+// Can this step be done for this contact at all? Returns null when it can,
+// otherwise the reason it can't. A step that can't be done is passed over
+// (the engine moves to the next one) instead of stalling the person forever.
+function stepBlocked(step, contact) {
+  var c = contact || {};
+  if (step.type === "email" && !c.work_email) return "no email on file";
+  if (step.type === "call") {
+    if (c.do_not_call) return "do not call";
+    if (!c.mobile_phone && !c.direct_phone) return "no phone on file";
+  }
+  if (step.type === "mail" && c.do_not_mail) return "do not mail";
+  return null;
+}
+
+// First step after position `done` that this contact can receive, or null.
+function nextAllowedStep(done, steps, contact) {
+  for (var i = done; i < steps.length; i++) {
+    if (!stepBlocked(steps[i], contact)) return steps[i];
+  }
+  return null;
+}
+
+// Decide which queue rows to draft today from enrollments. Each enrollment is
+//   { id, contact_id, company_id, tenancy_id, status, step, next_touch_date,
+//     contact:{...prospect_contacts}, company:{name,status},
+//     tenancy:{suite, building:{address,city,submarket}} }
+// Returns { rows, skipped:[{id,why}], complete:[enrollment ids] } — `complete`
+// are people with no deliverable step left, for the caller to close out.
+function planProspectTouches(enrollments, steps, today) {
+  steps = steps && steps.length ? steps : DEFAULT_STEPS;
+  var last = steps.length;
+  var rows = [], skipped = [], complete = [];
+  (enrollments || []).forEach(function (e) {
+    if (!e || !e.id) return;
+    var c = e.contact || {};
+    var co = e.company || {};
+    var b = (e.tenancy && e.tenancy.building) || {};
+    if (e.status !== "active") { skipped.push({ id: e.id, why: "not active: " + e.status }); return; }
+    if (co.status === "do_not_contact") { skipped.push({ id: e.id, why: "company is do-not-contact" }); return; }
+
+    var due = toDate(e.next_touch_date);
+    if (!due || due.getTime() > today.getTime()) { skipped.push({ id: e.id, why: "not due" }); return; }
+
+    var done = parseInt(e.step, 10);
+    if (!isFinite(done) || done < 0) done = 0;
+    var step = done >= last ? null : nextAllowedStep(done, steps, c);
+    if (!step) { complete.push(e.id); return; }
+
+    var first = c.first_name || String(c.full_name || "").split(" ")[0] || "";
+    var ctx = {
+      first_name: first,
+      last_name: c.last_name || "",
+      company: co.name || "",
+      submarket: b.submarket || b.city || "",
+      title: c.title || "",
+      building: b.address || "",
+      suite: (e.tenancy && e.tenancy.suite) || ""
+    };
+    rows.push({
+      hs_contact_id: null,
+      hs_company_id: null,
+      prospect_contact_id: e.contact_id,
+      enrollment_id: e.id,
+      contact_name: c.full_name || ((c.first_name || "") + " " + (c.last_name || "")).trim() || "Unnamed contact",
+      company_name: co.name || null,
+      email: c.work_email || null,
+      phone: c.mobile_phone || c.direct_phone || null,
+      touch_type: step.type,
+      source: "cadence",
+      step: step.pos,
+      step_label: "Step " + step.pos + "/" + last + " — " + step.label,
+      due_date: iso(due),
+      subject: step.type === "email" ? mergeTemplate(step.subject || step.label, ctx) : null,
+      body: mergeTemplate(step.body || step.label, ctx),
+      attachment_path: step.attachment_path || null,
+      status: "pending",
+      dedup_key: "p:" + e.contact_id + "|" + step.pos + "|" + iso(due)
+    });
+  });
+  return { rows: rows, skipped: skipped, complete: complete };
+}
+
+// Pick who to enroll for a tenancy's company: a lease decision-maker first,
+// then whoever can be reached by the most channels. Returns a contact or null.
+function pickContact(contacts) {
+  var list = (contacts || []).slice();
+  if (!list.length) return null;
+  function score(c) {
+    return (c.is_lease_dm ? 8 : 0) + (c.work_email ? 4 : 0) +
+      ((c.mobile_phone || c.direct_phone) && !c.do_not_call ? 2 : 0) + (c.do_not_mail ? 0 : 1);
+  }
+  list.sort(function (a, b) { return score(b) - score(a); });
+  return list[0];
+}
+
+module.exports = { DEFAULT_STEPS: DEFAULT_STEPS, stepsFrom: stepsFrom, isPaused: isPaused, mergeTemplate: mergeTemplate, planTouches: planTouches, advance: advance, toDate: toDate, iso: iso, addDays: addDays,
+  stepBlocked: stepBlocked, nextAllowedStep: nextAllowedStep, planProspectTouches: planProspectTouches, pickContact: pickContact };

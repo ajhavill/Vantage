@@ -1,6 +1,7 @@
 // Vantage — bd-queue-act. Executes ONE action on a BD queue row for an
-// authenticated broker, then advances the contact's marketing-program state in
-// HubSpot (step + next_touch_date + next_touch_type; company mirror best-effort).
+// authenticated broker, then advances the person's marketing-program state: the
+// prospect_enrollments row for a Vantage prospect, or the HubSpot contact
+// (step + next_touch_date + next_touch_type; company mirror best-effort).
 //
 // Actions:
 //   save — update an email draft's subject/body (no state change)
@@ -36,6 +37,47 @@ async function patchQueue(id, patch) {
 async function loadSteps(orgId) {
   const tr = await sb.rest("bd_templates?org_id=eq." + orgId + "&select=step,touch_type,subject,body,label,day_offset,attachment_path");
   return bd.stepsFrom(tr.data || []);
+}
+
+// Advance an enrolled Vantage prospect after a cadence touch completes: move the
+// enrollment to the next step (or close it), record the touch in the prospect's
+// history, and stamp the tenancy so the prospect list shows where things stand.
+async function advanceProspect(row, steps) {
+  if (!row.step || row.source !== "cadence") return { advanced: false, why: "not a cadence touch" };
+  if (!steps) steps = await loadSteps(row.org_id);
+  const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+  const adv = bd.advance(row.step, steps, today);
+  const er = await sb.rest("prospect_enrollments?id=eq." + row.enrollment_id + "&select=id,company_id,tenancy_id,contact_id&limit=1");
+  const enr = er.data && er.data[0];
+  if (!enr) return { advanced: false, why: "enrollment not found" };
+  const patch = adv.done
+    ? { step: adv.step, status: "complete", completed_at: new Date().toISOString(), next_touch_date: null }
+    : { step: adv.step, next_touch_date: adv.next_touch_date };
+  const r = await sb.rest("prospect_enrollments?id=eq." + enr.id, {
+    method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" }, body: JSON.stringify(patch)
+  });
+  // history + list status are best-effort: the step advance above is what matters
+  try {
+    await sb.rest("prospect_touches", {
+      method: "POST", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify({
+        org_id: row.org_id, company_id: enr.company_id, tenancy_id: enr.tenancy_id, contact_id: enr.contact_id,
+        touch_type: row.touch_type, direction: "outbound", outcome: row.step_label || null, bd_queue_id: row.id
+      })
+    });
+    if (enr.tenancy_id) {
+      await sb.rest("prospect_tenancies?id=eq." + enr.tenancy_id, {
+        method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+        body: JSON.stringify({ outreach_status: adv.done ? "program_complete" : "in_program", last_contact_date: bd.iso(today) })
+      });
+    }
+  } catch (e) { /* best-effort */ }
+  return { advanced: r.ok, done: adv.done, why: r.ok ? null : "enrollment update " + r.status };
+}
+
+// Advance whichever roster the row came from.
+function advanceRow(row, steps) {
+  return row.enrollment_id ? advanceProspect(row, steps) : advanceHubSpot(row, steps);
 }
 
 // Advance the HubSpot contact after a cadence touch completes. Best-effort: a
@@ -104,7 +146,7 @@ exports.handler = async (event) => {
     for (const r of batch) {
       const s = await sendEmail(r);
       if (!s.sent) { await patchQueue(r.id, { status: "failed", error: s.error }); failed.push({ id: r.id, contact: r.contact_name, error: s.error }); continue; }
-      const adv = await advanceHubSpot(r, steps);
+      const adv = await advanceRow(r, steps);
       await patchQueue(r.id, { status: "sent", sent_at: new Date().toISOString(), error: adv.advanced ? null : (adv.why || null) });
       sent++;
     }
@@ -133,7 +175,7 @@ exports.handler = async (event) => {
       await patchQueue(row.id, { status: "failed", error: s.error });
       return okJSON({ error: s.error });
     }
-    const adv = await advanceHubSpot(row);
+    const adv = await advanceRow(row);
     const r = await patchQueue(row.id, { status: "sent", sent_at: new Date().toISOString(), error: adv.advanced ? null : (adv.why || null) });
     return okJSON({ ok: true, row: r.data && r.data[0], advanced: adv.advanced, programDone: !!adv.done });
   }
@@ -141,7 +183,7 @@ exports.handler = async (event) => {
   if (action === "done") {
     if (row.touch_type === "email") return okJSON({ error: "Email touches are completed with 'send'." });
     if (row.status === "done") return okJSON({ error: "Already done." });
-    const adv = await advanceHubSpot(row);
+    const adv = await advanceRow(row);
     const r = await patchQueue(row.id, { status: "done", sent_at: new Date().toISOString(), error: adv.advanced ? null : (adv.why || null) });
     return okJSON({ ok: true, row: r.data && r.data[0], advanced: adv.advanced, programDone: !!adv.done });
   }

@@ -39,6 +39,26 @@ async function hubspotFunnel() {
   return { connected: true, options: options, dueNow: (due.ok && due.data && due.data.total) || 0 };
 }
 
+// Who is in the outreach program on Vantage's own prospect roster, by status.
+// enabled=false means the outreach table isn't in this database yet.
+const ENROLL_LABELS = [["active", "In outreach"], ["responded", "Responded"], ["meeting", "Meeting set"],
+  ["client", "Client"], ["paused", "Paused"], ["complete", "Finished, no reply"], ["stopped", "Stopped"]];
+async function prospectProgram(orgId) {
+  const r = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&select=status,next_touch_date,warm&limit=10000");
+  if (!r.ok) return { enabled: false, total: 0, dueNow: 0, warm: 0, options: [] };
+  const rows = r.data || [];
+  const today = new Date().toISOString().slice(0, 10);
+  const by = {};
+  rows.forEach((e) => { by[e.status] = (by[e.status] || 0) + 1; });
+  return {
+    enabled: true,
+    total: rows.length,
+    dueNow: rows.filter((e) => e.status === "active" && e.next_touch_date && e.next_touch_date <= today).length,
+    warm: rows.filter((e) => e.warm).length,
+    options: ENROLL_LABELS.map(([value, label]) => ({ value: value, label: label, count: by[value] || 0 }))
+  };
+}
+
 // Latest row per job from bd_job_runs.
 async function jobHealth() {
   const r = await sb.rest("bd_job_runs?select=job,ok,note,counts,ran_at&order=ran_at.desc&limit=40");
@@ -66,13 +86,14 @@ exports.handler = async (event) => {
   const orgId = pr.data && pr.data[0] && pr.data[0].org_id;
   if (!orgId) return { statusCode: 403, body: "no org" };
 
-  const [queueR, actR, runs, funnel, spacesFresh, companiesFresh] = await Promise.all([
+  const [queueR, actR, runs, funnel, spacesFresh, companiesFresh, prospects] = await Promise.all([
     sb.rest("bd_queue?org_id=eq." + orgId + "&status=eq.pending&select=*&order=due_date.asc,created_at.asc&limit=100"),
     sb.rest("bd_queue?org_id=eq." + orgId + "&status=neq.pending&select=id,contact_name,company_name,touch_type,step,step_label,status,sent_at,due_date,source&order=updated_at.desc&limit=20"),
     jobHealth(),
     hubspotFunnel().catch(() => ({ connected: hub.configured(), options: [], error: "funnel failed" })),
     probe("market_spaces?select=created_at&order=created_at.desc&limit=1", "created_at"),
-    probe("tenant_companies?select=updated_at&order=updated_at.desc&limit=1", "updated_at")
+    probe("tenant_companies?select=updated_at&order=updated_at.desc&limit=1", "updated_at"),
+    prospectProgram(orgId).catch(() => ({ enabled: false, total: 0, dueNow: 0, warm: 0, options: [] }))
   ]);
 
   return okJSON({
@@ -80,6 +101,7 @@ exports.handler = async (event) => {
     activity: actR.data || [],
     runs: runs,
     funnel: funnel,
+    prospects: prospects,
     freshness: { market_spaces: spacesFresh, tenant_companies: companiesFresh },
     config: {
       hubspot: hub.configured(),
