@@ -19,3 +19,7 @@ desktop.ini
 # anything secret — keys live ONLY in Netlify env vars, never here
 .env
 .env.*
+
+# local-only working data: import manifests and generated SQL hold real contact
+# details and must never be committed (this repo is public)
+.local/
