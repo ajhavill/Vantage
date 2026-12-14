@@ -693,7 +693,9 @@
     var arr=BUILDINGS.filter(function(b){
       if(!mktPass(b)) return false;
       if(useLive){
-        var r=MS.buildingPassesFilters(b, spacesBy[b.id]||[], fLive);
+        // industry mix counts only walked (verified) rosters — never the invented sample tenants
+        var bf=(fLive.industries&&!b.tenantsVerified)?Object.assign({},b,{byInd:null,tenants:[]}):b;
+        var r=MS.buildingPassesFilters(bf, spacesBy[b.id]||[], fLive);
         if(!r.pass){ if(r.lacked) mktLackCount++; return false; }
       }
       return true;
@@ -890,6 +892,8 @@
   function reqApplyFilters(f){
     f=f||{};
     function n(v){ v=parseFloat(v); return isNaN(v)?null:v; }
+    // the rail filters a requirement doesn't store must not linger from before the load
+    mkt.heights={}; mkt.sizeMin=null; mkt.sizeMax=null; mkt.rentMin=null; mkt.rentMax=null; mkt.availNow=false;
     mkt.spcSfMin=n(f.sfMin); mkt.spcSfMax=n(f.sfMax); mkt.spcRateMin=n(f.rateMin); mkt.spcRateMax=n(f.rateMax);
     mkt.spcType=(f.spaceType==='direct'||f.spaceType==='sublease')?f.spaceType:'all';
     mkt.spcAvailBy=f.availableBy||'';
@@ -957,7 +961,14 @@
     }
     return h;
   }
-  function reqRender(){ var el=document.getElementById('mfReqBody'); if(el) el.innerHTML=reqSectionHTML(); }
+  function reqRender(){
+    var el=document.getElementById('mfReqBody'); if(!el) return;
+    // keep what the broker typed/picked in an open Save dialog across re-renders (flash timer, deal list arriving)
+    var inp=document.getElementById('mfReqName'), sel=document.getElementById('mfReqDeal'), dealSel=sel?sel.value:null;
+    if(reqState.dlgOpen&&inp) reqState.dlgName=inp.value;
+    el.innerHTML=reqSectionHTML();
+    if(reqState.dlgOpen&&dealSel){ var s2=document.getElementById('mfReqDeal'); if(s2) s2.value=dealSel; }
+  }
   function reqFetchList(){
     var sb=reqSB();
     if(!sb){ reqState.list=[]; reqState.err='Sign in to load requirements.'; reqRender(); return; }
@@ -1563,6 +1574,8 @@
   }
   function cRanked(){
     return BUILDINGS.slice().sort(function(a,b){
+      // buildings with no roster on file (not yet walked) can't be ranked either way — keep them last
+      if(!a.total!==!b.total) return a.total?-1:1;
       var d=b.byInd[cIndustry]-a.byInd[cIndustry];
       return cMode==='near'? d : -d;
     });
@@ -1608,7 +1621,11 @@
       rk.appendChild(row);
     });
     var readP=document.getElementById('cReadP');
-    if(cMode==='near'){
+    if(!r[0].total){
+      readP.innerHTML='No tenant rosters on file yet — scan building directories in BD to see where '+lab.toLowerCase()+' companies sit.';
+    } else if(cMode==='near' && !(r[0].byInd[cIndustry]>0)){
+      readP.innerHTML='No '+lab.toLowerCase()+' companies on the rosters on file yet.';
+    } else if(cMode==='near'){
       var a=r[0], b2=r[1];
       readP.innerHTML='Your peers concentrate most at <b>'+a.name+'</b>'+
         (b2 && b2.byInd[cIndustry]>0? ', with '+b2.name+' a close second':'')+
@@ -2104,6 +2121,8 @@
 
   function setPriobar(v){ var p=document.getElementById('priobar'); if(p) p.style.display=v?'':'none'; }
   function cmEsc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+  // a JS string literal for an inline onclick="..." argument (quotes/backslashes safe, then HTML-escaped)
+  function cmJsArg(s){ return cmEsc(JSON.stringify(String(s==null?'':s))); }
   function cmMedian(a){ if(!a.length)return null; var s=a.slice().sort(function(x,y){return x-y;}); var n=s.length; return n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2; }
   function cmFmt(m){ return (m==null)?'—':Math.round(m)+' min'; }
   function cmColor(min){ if(min==null||isNaN(min))return '#B8BEC8'; var t=Math.max(0,Math.min(1,(min-10)/35)); return 'hsl('+Math.round(140*(1-t))+',58%,45%)'; }
@@ -2120,8 +2139,10 @@
     }).join('');
     cmUpdateDCount();
   }
-  function cmDestName(id){ var d=cmDests(); for(var i=0;i<d.length;i++) if(d[i].id===id) return d[i].name; return ''; }
-  function cmDestIndex(id){ var d=cmDests(); for(var i=0;i<d.length;i++) if(d[i].id===id) return i; return 0; }
+  // t.times columns follow the buildings of the RUN (cmRes.dest), not the live picker, which can change after a run
+  function cmRunDests(){ return (cmRes&&cmRes.dest)||cmDests(); }
+  function cmDestName(id){ var d=cmRunDests(); for(var i=0;i<d.length;i++) if(d[i].id===id) return d[i].name; return ''; }
+  function cmDestIndex(id){ var d=cmRunDests(); for(var i=0;i<d.length;i++) if(d[i].id===id) return i; return cmRes?-1:0; }
   function cmNote(msg){ var n=document.getElementById('cmNote'); if(!n)return; n.textContent=msg||''; if(msg) setTimeout(function(){ if(n.textContent===msg) n.textContent=''; },4000); }
 
   window.showCommute=function(){
@@ -2167,7 +2188,7 @@
         html:'<div style="width:16px;height:16px;border-radius:50%;background:'+cmColor(min)+';border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)"></div>'});
       var m=L.marker([t.lat,t.lng],{icon:icon,zIndexOffset:200}).addTo(cmLayer);
       var who=t.name?cmEsc(t.name):'Home '+(i+1);
-      var sub=(min!=null)?(Math.round(min)+' min to '+cmEsc(cmSel?cmDestName(cmSel):d[di].name)):'commute not run yet';
+      var sub=(min!=null)?(Math.round(min)+' min to '+cmEsc(cmSel?cmDestName(cmSel):(cmRunDests()[di]||{}).name)):'commute not run yet';
       m.bindPopup('<div class="pop-nm">'+who+'</div><div class="pop-sub">'+sub+'</div>');
       pts.push([t.lat,t.lng]);
     });
@@ -2867,9 +2888,9 @@
       '<div class="cl-dhead"><span class="cl-avatar big">'+cmEsc(clInitials(c.name).toUpperCase())+'</span>'+
         '<div class="cl-dheadmeta"><div class="cl-dtop"><h1 class="cl-dname">'+cmEsc(c.name)+'</h1>'+hsTag+'</div>'+
         '<div class="cl-dsub">'+(meta.length?meta.join(' · '):'—')+'</div></div>'+
-        (c.inHubspot?'':'<button class="cl-add" onclick="clientsAddOpen(\''+cmEsc(c.name)+'\')">Add to HubSpot</button>')+
+        (c.inHubspot?'':'<button class="cl-add" onclick="clientsAddOpen('+cmJsArg(c.name)+')">Add to HubSpot</button>')+
         '<button class="cl-add" onclick="clientsNewDeal(\''+cmEsc(c.key)+'\')">+ New deal</button></div>'+
-      clSection('Questionnaires', '<button class="cl-secbtn" onclick="openQuestionnaire(\''+cmEsc(c.name)+'\''+(c.id?',\''+cmEsc(c.id)+'\'':'')+')">+ New</button>', qHtml)+
+      clSection('Questionnaires', '<button class="cl-secbtn" onclick="openQuestionnaire('+cmJsArg(c.name)+(c.id?','+cmJsArg(c.id):'')+')">+ New</button>', qHtml)+
       clSection('Packages', '<button class="cl-secbtn" onclick="openShare()">+ New</button>', pHtml)+
       clSection('Comps', '<button class="cl-secbtn" onclick="marketSub(\'comps\')">Open Comps</button>', coHtml)+
       clSection('Proposals &amp; leases', '<a class="cl-secbtn" href="deals.html">Open Deals ↗</a>', '<div id="clDeals">'+(c.id?'<div class="q-empty small">Loading…</div>':'<div class="cl-soon">Link this client to HubSpot to pull their proposals and leases from Deals.</div>')+'</div>')+
@@ -3026,7 +3047,8 @@
   // carries the full market. Broker secret is remembered locally, sent per request.
   var SH_CAP=15, shSel={};
   function shStripped(b){
-    var c={}, skip={places:1,cscore:1,byInd:1,total:1,tenants:1};
+    // listing/landlord contacts stay broker-side (as the survey path's STRIP_FIELDS) so the client comes through us
+    var c={}, skip={places:1,cscore:1,byInd:1,total:1,tenants:1,leasingContact:1,owner:1,propertyManager:1};
     for(var k in b){ if(b.hasOwnProperty(k)&&!skip[k]) c[k]=b[k]; }
     // Embed the roster the BROKER is looking at — verified once the building
     // has been walked, and empty rather than invented once any scan exists.
@@ -3111,7 +3133,9 @@
       categories:CATEGORIES, industries:IORDER
     };
     var ck=document.getElementById('shCommute');
-    if(ck && ck.checked && cmRes){ var bc=cmBakeForShare(); if(bc) payload.bakedCommute=bc; }
+    if(ck && ck.checked && cmRes){ var bc=cmBakeForShare();
+      // the client sees commute times only for the buildings shared with them, never the broker's other candidates
+      if(bc){ var shared={}; ids.forEach(function(id){ shared[id]=true; }); bc.buildings=bc.buildings.filter(function(b){ return shared[b.id]; }); if(bc.buildings.length) payload.bakedCommute=bc; } }
     var btn=document.getElementById('shCreate'); btn.disabled=true; btn.textContent='Creating…'; err.textContent='';
     fetch('/.netlify/functions/create-package',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
       .then(function(r){ return r.text().then(function(t){ var d=null; try{d=JSON.parse(t);}catch(e){} if(!r.ok) throw new Error((d&&d.error)||('Error '+r.status)); return d; }); })
@@ -3205,9 +3229,9 @@
 
   // ============ CLIENT QUESTIONNAIRE (intake → auto-matched shortlist) ============
   async function qToken(){ if(!window.vantageSB) return null; var s=await window.vantageSB.auth.getSession(); return (s&&s.data&&s.data.session)?s.data.session.access_token:null; }
-  var qPendingHsId=null; // set when the questionnaire is created from a client's hub page
+  var qPendingHsId=null, qPendingName=''; // set when the questionnaire is created from a client's hub page
   window.openQuestionnaire=function(prefillName, hsCompanyId){
-    qPendingHsId=hsCompanyId||null;
+    qPendingHsId=hsCompanyId||null; qPendingName=(typeof prefillName==='string'?prefillName.trim():'');
     document.getElementById('qModal').classList.add('show');
     document.getElementById('qMain').style.display=''; document.getElementById('qDetail').style.display='none';
     document.getElementById('qNewLink').style.display='none'; document.getElementById('qCompany').value=(typeof prefillName==='string'?prefillName:'');
@@ -3217,6 +3241,7 @@
   // deep link from the email notification: open straight to a response's results
   window.openIntakeFromLink=async function(slug){
     if(!slug || !/^[A-Za-z0-9]{6,40}$/.test(slug)) return;
+    qPendingHsId=null; qPendingName='';
     document.getElementById('qModal').classList.add('show');
     document.getElementById('qMain').style.display=''; document.getElementById('qDetail').style.display='none';
     document.getElementById('qNewLink').style.display='none'; document.getElementById('qCompany').value='';
@@ -3229,8 +3254,11 @@
     var btn=document.getElementById('qCreateBtn'); btn.disabled=true; btn.textContent='Creating…';
     try{
       var token=await qToken();
-      var res=await fetch('/.netlify/functions/create-intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token, company:company, hsCompanyId:qPendingHsId||undefined})});
+      // only tag the hub client's HubSpot id when the link is still for that client
+      var hsId=(qPendingHsId && company.toLowerCase()===qPendingName.toLowerCase())?qPendingHsId:undefined;
+      var res=await fetch('/.netlify/functions/create-intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token, company:company, hsCompanyId:hsId})});
       var d=await res.json(); if(!res.ok) throw new Error(d.error||'Error');
+      qPendingHsId=null; qPendingName='';
       var nl=document.getElementById('qNewLink'); nl.style.display='block';
       nl.innerHTML='<div class="q-nl-row"><input readonly id="qNlUrl" value="'+cmEsc(d.url)+'"><button id="qNlCopy">Copy</button></div><div class="q-nl-note">Send this to '+cmEsc(company)+'. Their answers appear below once submitted.</div>';
       document.getElementById('qNlCopy').onclick=function(){ var i=document.getElementById('qNlUrl'); i.select(); if(navigator.clipboard)navigator.clipboard.writeText(i.value); this.textContent='Copied'; };
@@ -3339,7 +3367,9 @@
       if(linked){ location.href=window.DealLinks.dealUrl(linked); return; }
       btn.disabled=true; btn.textContent='Creating the deal…';
       try{
-        await window.DealLinks.startDealFromIntake(it, matches.slice(0,6).map(function(m){ return {building_id:m.b.id, name:m.b.name, address:m.b.addr, status:'considering'}; }));
+        var dealId=await window.DealLinks.startDealFromIntake(it, matches.slice(0,6).map(function(m){ return {building_id:m.b.id, name:m.b.name, address:m.b.addr, status:'considering'}; }));
+        // remember the deal locally even if saving the link on the questionnaire failed, so the next click opens it instead of creating another
+        if(dealId && !(it.responses&&it.responses.__deal&&it.responses.__deal.id)) it.responses=Object.assign({}, it.responses||{}, {__deal:{id:dealId}});
         btn.textContent='Open this client’s deal →'; btn.disabled=false;
       }catch(e){ btn.disabled=false; btn.textContent='Start a deal from this questionnaire →'; alert(e.message||'Could not create the deal.'); }
     };
@@ -3518,7 +3548,10 @@
   document.getElementById('agBtn').addEventListener('click',login);
   document.getElementById('agPass').addEventListener('keydown',function(e){ if(e.key==='Enter') login(); });
   var so=document.getElementById('signOutBtn');
-  if(so) so.addEventListener('click',async function(){ await sb.auth.signOut(); location.reload(); });
+  if(so) so.addEventListener('click',async function(){
+    // commute snapshots hold a client's employee names + home addresses — don't leave them for the next login
+    try{ ['vantage_commute_snaps_v1','vantage_geocache_v1','vantage_matrixcache_v1'].forEach(function(k){ localStorage.removeItem(k); }); }catch(e){}
+    await sb.auth.signOut(); location.reload(); });
 
   // Only a REAL sign-out shows the login screen. Token refreshes / tab-refocus /
   // user-updated events keep the session and must never flash the gate.

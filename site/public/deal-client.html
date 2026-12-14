@@ -142,16 +142,21 @@
   var slug=qp.get('d')||'';
   var dealId=qp.get('id')||'';
   var viaPortal=qp.get('via')==='portal' && !!dealId;
+  // broker "view as client": keep the preview company so the back link returns to the preview
+  var previewId=qp.get('preview')||'';
+  var portalHref=(previewId&&previewId!=='1')?'portal.html?preview='+encodeURIComponent(previewId):'portal.html';
   var portalToken=null;
   var unlockedPass='';
   var RENT_BASES={FSG:'FSG',MG:'Modified Gross',IG:'Industrial Gross',NNN:'NNN',NN:'NN',N:'N',GROSS:'Flat Gross',ABS:'Absolute Net',OTHER:'Other'};
 
   // portal mode: ride the logged-in portal session (or the broker Cockpit session,
   // for "view as client" previews) instead of a passcode
+  var portalNeedsRefresh=false;   // expired portal session that portal.html can still refresh
   function readPortalToken(){
     try{
       var s=JSON.parse(localStorage.getItem('vantage_portal_session')||'null');
       if(s&&s.access_token&&(!s.expires_at||s.expires_at-Math.floor(Date.now()/1000)>30)) return s.access_token;
+      if(s&&s.refresh_token) portalNeedsRefresh=true;
     }catch(e){}
     try{
       var b=JSON.parse(localStorage.getItem('sb-siaoqjvvxuckyxpxftwt-auth-token')||'null');
@@ -271,7 +276,7 @@
 
     _exportCols=cols; _exportClient=data.client_name||'Client';
     var html='<div class="cv-toolbar">'
-      +(viaPortal?'<a class="cv-pdf" href="portal.html" style="margin-right:auto;text-decoration:none">‹ Your portal</a>':'')
+      +(viaPortal?'<a class="cv-pdf" href="'+esc(portalHref)+'" style="margin-right:auto;text-decoration:none">‹ Your portal</a>':'')
       +(cols.length?'<button class="cv-pdf" style="margin-right:8px" onclick="cvExcel()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 13 6 6"/><path d="m15 13-6 6"/></svg> Excel</button>':'')
       +'<button class="cv-pdf" onclick="cvPrint()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg> Download PDF</button></div>'
       +'<div class="cv-h">'+(data.client_name?esc(data.client_name)+' — ':'')+'your options</div>'
@@ -391,7 +396,11 @@
   // portal entry: no passcode — authenticate with the portal session
   function portalLoad(){
     portalToken=readPortalToken();
-    if(!portalToken){ location.href='portal.html'; return; }
+    if(!portalToken){
+      // let the portal refresh the session, then come straight back to this deal
+      location.href=(portalNeedsRefresh&&!previewId)?'portal.html?next='+encodeURIComponent('deal-client.html?id='+dealId+'&via=portal'):portalHref;
+      return;
+    }
     $('gateMsg').textContent='Opening your deal…'; $('gatePass').style.display='none';
     $('gateBtn').style.display='none'; document.querySelector('.gate-card label').style.display='none';
     fetch('/.netlify/functions/deal-client-get',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dealId:dealId,token:portalToken})})

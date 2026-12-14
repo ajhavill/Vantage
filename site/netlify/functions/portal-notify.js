@@ -38,9 +38,10 @@ exports.handler = async (event) => {
   if (!hsCompanyId) return json(400, { error: "hsCompanyId is required." });
   const note = String(body.note || "").slice(0, 500);
 
-  const prof = await rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=org_id,role,full_name,email&limit=1");
+  const prof = await rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=org_id,role,full_name,email,active&limit=1");
   const me = (prof.ok && Array.isArray(prof.data) && prof.data[0]) || null;
-  if (!me || me.role === "client" || !me.org_id) return json(403, { error: "Only brokers can notify clients." });
+  // a deactivated broker (active=false) can't email the firm's clients
+  if (!me || me.role === "client" || !me.org_id || me.active === false) return json(403, { error: "Only brokers can notify clients." });
 
   // every active portal user at this company (in the broker's org)
   const g = await rest("client_access?org_id=eq." + encodeURIComponent(me.org_id) +

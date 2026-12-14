@@ -435,24 +435,45 @@
     });
   }
 
+  // Every row, a page at a time: PostgREST caps one response (max-rows, 1000 by
+  // default), which would silently drop the oldest spaces past the cap.
+  var PAGE = 1000;
+  function loadAllRows(sb) {
+    var all = [];
+    function page(from) {
+      return sb.from("market_spaces").select("*").order("as_of", { ascending: false }).order("id", { ascending: true })
+        .range(from, from + PAGE - 1).then(function (res) {
+          if (res.error) return res;
+          var got = res.data || [];
+          all = all.concat(got);
+          return got.length < PAGE ? { data: all, error: null } : page(from + PAGE);
+        });
+    }
+    return page(0);
+  }
+
   function ensureData(force) {
     if (S.loading) return S.loadPromise || Promise.resolve();
     if (S.loaded && !force) return Promise.resolve();
     var sb = getSB();
     if (!sb) return Promise.resolve();
     S.loading = true; S.loadErr = null; renderDrawer();
-    S.loadPromise = Promise.all([
-      sb.from("market_spaces").select("*").order("as_of", { ascending: false }),
-      loadBuildings()
-    ]).then(function (out) {
-      var res = out[0];
-      if (res.error) { S.loadErr = res.error.message || "load failed"; S.rows = []; }
-      else S.rows = res.data || [];
-      matchAll();
+    var signedIn = false;
+    S.loadPromise = sb.auth.getSession().then(function (r) {
+      signedIn = !!(r && r.data && r.data.session);
+      // Signed out, RLS returns 0 rows with no error — don't cache that as "loaded"
+      // (the next showModule after sign-in must really load).
+      if (!signedIn) { S.rows = []; return; }
+      return Promise.all([loadAllRows(sb), loadBuildings()]).then(function (out) {
+        var res = out[0];
+        if (res.error) { S.loadErr = res.error.message || "load failed"; S.rows = []; }
+        else S.rows = res.data || [];
+        matchAll();
+      });
     }).catch(function (e) {
       S.loadErr = (e && e.message) || "load failed"; S.rows = [];
     }).then(function () {
-      S.loading = false; S.loaded = true;
+      S.loading = false; S.loaded = signedIn;
       renderAll();
       notifyChange();
     });
@@ -585,8 +606,10 @@
     var minSF = num(f.minSF), maxSF = num(f.maxSF), maxRate = num(f.maxRate);
     var base = f.closed ? S.rows : openRows();
     return base.filter(function (r) {
-      if (minSF != null && !(Number(r.sf) >= minSF)) return false;
-      if (maxSF != null && !(Number(r.sf) <= maxSF)) return false;
+      var sf = toNum(r.sf); // unknown SF fails either bound (same as spaceMatchesFilters)
+      if ((minSF != null || maxSF != null) && sf == null) return false;
+      if (minSF != null && !(sf >= minSF)) return false;
+      if (maxSF != null && !(sf <= maxSF)) return false;
       if (maxRate != null) { var yr = annualRate(r.asking_rate, r.rate_period); if (yr == null || yr > maxRate) return false; }
       if (f.type !== "all" && r.space_type !== f.type) return false;
       if (f.fresh !== "all" && freshnessBucket(r.as_of) !== f.fresh) return false;

@@ -18,15 +18,21 @@ const warm = require("./_warm");
 const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
 const PER_RUN = 25, MAX_AGE_DAYS = 14;
 
+// Feed headlines end in " - Publisher" (the same suffix _bd.newsMatches drops);
+// the publisher's name is not part of the headline quoted to the prospect.
+function headline(title) {
+  return String(title || "").replace(/\s+[-–—|]\s+[^-–—|]{2,60}$/, "").trim() || String(title || "");
+}
+
 function draft(enr, item) {
   const first = (enr.contact && (enr.contact.first_name || String(enr.contact.full_name || "").split(" ")[0])) || "there";
   const co = (enr.company && enr.company.name) || "your company";
   return {
     subject: "Saw the news about " + bd.plainCompanyName(co),
-    body: "Hi " + first + ",\n\nI saw the news — \"" + item.title + "\".\n\n" +
+    body: "Hi " + first + ",\n\nI saw the news — \"" + headline(item.title) + "\".\n\n" +
       "Changes like this usually touch the office sooner or later. If it would help to know what " + bd.plainCompanyName(co) +
       "'s options and leverage look like before that conversation starts, I'm glad to walk you through it in 15 minutes.\n\nAndrew Havill",
-    signal_note: item.title + " — " + item.url
+    signal_note: headline(item.title) + " — " + item.url
   };
 }
 
@@ -52,6 +58,7 @@ exports.handler = async (event) => {
   // stamped as checked below, so it doesn't hold the front of the line)
   const dnc = (enr) => !!(enr.company && enr.company.status === "do_not_contact");
   const feeds = new Array(roster.length);
+  const feedFailed = {};   // index -> true: not stamped as checked, so it is tried again next run
   for (let i = 0; i < roster.length; i += 5) {
     await Promise.all(roster.slice(i, i + 5).map(async (enr, k) => {
       const name = bd.plainCompanyName(enr.company && enr.company.name);
@@ -61,8 +68,8 @@ exports.handler = async (event) => {
         const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 4000);
         const res = await fetch("https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=" + encodeURIComponent('"' + name + '" when:14d'), { signal: ctl.signal });
         clearTimeout(timer);
-        if (res.ok) feeds[i + k] = bd.parseRss(await res.text()); else failed++;
-      } catch (e) { failed++; }
+        if (res.ok) feeds[i + k] = bd.parseRss(await res.text()); else { failed++; feedFailed[i + k] = true; }
+      } catch (e) { failed++; feedFailed[i + k] = true; }
     }));
   }
   for (let idx = 0; idx < roster.length; idx++) {
@@ -79,11 +86,18 @@ exports.handler = async (event) => {
       if (fresh.length && !enr.warm) {
         const it = fresh[0];
         const hasEmail = !!(enr.contact && enr.contact.work_email);
-        await warm.markWarm(org, enr, { reason: "News: " + it.title, pause: false, source: "signal", key: "news:" + it.id,
+        const out = await warm.markWarm(org, enr, { reason: "News: " + headline(it.title), pause: false, source: "signal", key: "news:" + it.id,
           email: hasEmail ? draft(enr, it) : null, call: !hasEmail, detail: it.url });
+        if (!out || !out.ok) {
+          // nothing was drafted: forget these headlines so the next run tries again
+          await sb.rest("prospect_signals?org_id=eq." + org + "&id=in.(" + fresh.map((x) => x.id).join(",") + ")", { method: "DELETE", headers: { Prefer: "return=minimal" } });
+          feedFailed[idx] = true;
+          continue;
+        }
       }
       found += fresh.length;
     }
+    if (feedFailed[idx]) continue;
     await sb.rest("prospect_enrollments?id=eq." + enr.id, { method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
       body: JSON.stringify({ news_checked_at: new Date().toISOString() }) });
   }

@@ -7,7 +7,7 @@
 // Contract (matches HANDOFF-deals-to-clients.md and what the hub already calls):
 //   POST { token, hsCompanyId } -> { deals: [{id,name,kind,stage,building,url}] }
 
-const { configured, rest, userFromToken } = require("./_sb");
+const { configured, rest, brokerFromToken } = require("./_sb");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 
@@ -33,7 +33,7 @@ function dealToRow(deal, building) {
     kind: kind,
     stage: STAGE_LABEL[deal.stage] || deal.stage || null,
     building: building || null,
-    url: "deals.html?d=" + deal.id
+    url: "deals.html?deal=" + encodeURIComponent(deal.id)
   };
 }
 
@@ -46,16 +46,17 @@ exports.handler = async (event) => {
 
   const token = String(body.token || "");
   if (!token) return json(401, { error: "Not signed in." });
-  const user = await userFromToken(token);
+  const user = await brokerFromToken(token); // rejects clients and deactivated brokers
   if (!user) return json(401, { error: "Your session has expired — please sign in again." });
 
   const hsId = String(body.hsCompanyId || "").trim();
   if (!hsId) return json(400, { error: "hsCompanyId is required." });
 
-  // Org scope from the broker's profile; also match owner_id so deals created
-  // before org stamping still resolve. (service_role bypasses RLS.)
-  const prof = await rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=org_id&limit=1");
-  const orgId = prof.ok && Array.isArray(prof.data) && prof.data[0] && prof.data[0].org_id;
+  // Mirror deals RLS (service_role bypasses it): a broker sees their own deals;
+  // only org/platform admins see the whole firm's. owner_id stays in the admin
+  // branch so deals created before org stamping still resolve.
+  const isAdmin = user.role === "org_admin" || user.role === "platform_admin";
+  const orgId = isAdmin ? user.org_id : null;
 
   const scope = orgId
     ? "&or=(org_id.eq." + encodeURIComponent(orgId) + ",owner_id.eq." + encodeURIComponent(user.id) + ")"

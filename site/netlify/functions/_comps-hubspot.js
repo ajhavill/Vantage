@@ -44,12 +44,24 @@ function num(v) { const x = typeof v === "number" ? v : parseFloat(v); return is
 
 // HubSpot dates arrive as either epoch-ms strings (datetime props like closedate)
 // or ISO 'YYYY-MM-DD' (date props). Normalize to 'YYYY-MM-DD' or null.
+// A datetime (closedate) is a real instant: take its calendar day in the firm's
+// time zone, not UTC (a Dec 31 evening close in LA must not become Jan 1). A value
+// at exactly UTC midnight is a date-only property and keeps its UTC day.
+const FIRM_TZ = "America/Los_Angeles";
+function dayOf(d) {
+  if (isNaN(d.getTime())) return null;
+  if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0) {
+    return d.toISOString().slice(0, 10);
+  }
+  return new Intl.DateTimeFormat("en-CA", { timeZone: FIRM_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
 function parseHsDate(v) {
   if (v == null || v === "") return null;
-  if (/^\d{13}$/.test(String(v))) return new Date(Number(v)).toISOString().slice(0, 10); // epoch ms
-  if (/^\d{10}$/.test(String(v))) return new Date(Number(v) * 1000).toISOString().slice(0, 10); // epoch s
-  const d = new Date(v);
-  return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  const str = String(v);
+  if (/^\d{13}$/.test(str)) return dayOf(new Date(Number(v))); // epoch ms
+  if (/^\d{10}$/.test(str)) return dayOf(new Date(Number(v) * 1000)); // epoch s
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return isNaN(new Date(str).getTime()) ? null : str; // plain date
+  return dayOf(new Date(v));
 }
 
 // PURE: HubSpot deal record → Vantage comp object (pre-metrics; the caller runs
@@ -71,11 +83,13 @@ function dealToComp(deal, extra) {
     building_name: extra.buildingName || null,
     address: p.vantage_building_address || null,
     product_type: product,
+    // The deal name is only a stand-in when no company name came back; the webhook
+    // never lets that stand-in overwrite a stored tenant on update.
     tenant: extra.tenantName || p.dealname || null,
     suite: p.vantage_suite || null,
     rsf: num(p.vantage_rsf),
     execution_date: parseHsDate(p.vantage_execution_date) || parseHsDate(p.closedate),
-    term_months: num(p.vantage_term_months),
+    term_months: num(p.vantage_term_months) != null ? Math.round(num(p.vantage_term_months)) : null, // INTEGER column
     face_rate: num(p.vantage_face_rate),
     escalation: esc != null ? { type: "percent", value: esc } : { type: "none" },
     free_rent_months: num(p.vantage_free_rent_months),

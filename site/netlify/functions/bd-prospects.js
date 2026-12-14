@@ -65,7 +65,7 @@ async function enroll(orgId, body) {
   const [cr, er, tpl] = await Promise.all([
     sb.rest("prospect_contacts?org_id=eq." + orgId + "&company_id=in.(" + companyIds.join(",") + ")&select=id,company_id,full_name,is_lease_dm,work_email,mobile_phone,direct_phone,do_not_call,do_not_mail"),
     sb.rest("prospect_enrollments?org_id=eq." + orgId + "&company_id=in.(" + companyIds.join(",") + ")&select=id,contact_id,company_id,status"),
-    sb.rest("bd_templates?org_id=eq." + orgId + "&select=step,touch_type,subject,body,label,day_offset")
+    sb.rest("bd_templates?org_id=eq." + orgId + "&select=id,step,touch_type,subject,body,label,day_offset")
   ]);
   if (!er.ok) return okJSON({ error: er.status === 404 ? "Outreach isn't set up in the database yet (prospect-outreach.sql)." : "Couldn't read enrollments (" + er.status + ")." });
   const steps = bd.stepsFrom(tpl.data || []);
@@ -283,8 +283,10 @@ async function enrich(orgId, body) {
     const c = (e.data.results || [])[0] || {};
     const emails = c.emails || [], phones = c.phones || [];
     const work = emails.filter((x) => x.type === "work")[0] || emails[0];
-    const mobile = phones.filter((x) => x.type === "mobile")[0];
-    const direct = phones.filter((x) => x.type === "direct" || x.type === "work")[0];
+    // a number on the do-not-call registry is never saved as one to dial
+    const callable = phones.filter((x) => x && x.doNotCall !== true);
+    const mobile = callable.filter((x) => x.type === "mobile")[0];
+    const direct = callable.filter((x) => x.type === "direct" || x.type === "work")[0];
     const full = c.fullName || ((c.firstName || best.firstName || "") + " " + (c.lastName || best.lastName || "")).trim();
     if (!full) { missed.push({ company: name, why: "Lusha returned no name" }); continue; }
     const title = (c.jobTitle && c.jobTitle.title) || (best.jobTitle && best.jobTitle.title) || null;
@@ -295,7 +297,7 @@ async function enrich(orgId, body) {
         title: title, is_lease_dm: bd.titleRank(title) >= 4, seniority: (c.jobTitle && c.jobTitle.seniority) || null,
         work_email: (work && work.email) || null, email_confidence: (work && work.confidence) || null,
         mobile_phone: (mobile && mobile.number) || null, direct_phone: (direct && direct.number) || null,
-        do_not_call: phones.length > 0 && phones.every((x) => x.doNotCall === true),
+        do_not_call: phones.length > 0 && !callable.length,
         linkedin_url: (c.socialLinks && c.socialLinks.linkedin) || null, source: "lusha", ext_ref: "lusha:" + best.id
       })
     });

@@ -132,9 +132,11 @@
 
   // All-in average annual cost the tenant pays out, per RSF. For NNN/MG the
   // net face is grossed up by operating expenses (opex_psf); FSG face already
-  // includes services so opex_psf is typically 0. Parking added on top.
+  // includes services, so any opex_psf on an FSG comp is reference only and is not
+  // added again. Parking added on top.
   function totalOccupancyCostPSF(comp) {
-    return avgAnnualBasePSF(comp) + num(comp.opex_psf, 0) + parkingPSFYear(comp);
+    var opex = comp.expense_structure === "FSG" ? 0 : num(comp.opex_psf, 0);
+    return avgAnnualBasePSF(comp) + opex + parkingPSFYear(comp);
   }
 
   // Present value of $1 paid at the end of each month for n months, discounted at

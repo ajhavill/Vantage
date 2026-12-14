@@ -27,12 +27,14 @@ exports.handler = async (event) => {
   const stats = {};
   try {
     const store = getStore("client-activity");
-    for (const slug of slugs) {
+    // one list call per slug — run them in bounded parallel batches so a broker
+    // with many packages doesn't hit the function timeout doing them one by one
+    async function one(slug) {
       try {
         // list the append-only event keys for this package and aggregate them
         const res = await store.list({ prefix: slug + "/" });
         const blobs = (res && res.blobs) || [];
-        if (!blobs.length) { stats[slug] = null; continue; }
+        if (!blobs.length) { stats[slug] = null; return; }
         let opens = 0, views = 0, firstSeen = null, lastSeen = null;
         const buildings = {};
         for (const b of blobs) {
@@ -45,6 +47,9 @@ exports.handler = async (event) => {
         }
         stats[slug] = { slug, opens, views, firstSeen, lastSeen, buildings };
       } catch (e) { stats[slug] = null; }
+    }
+    for (let i = 0; i < slugs.length; i += 20) {
+      await Promise.all(slugs.slice(i, i + 20).map(one));
     }
   } catch (e) {
     return json(500, { error: "Could not read activity: " + (e && e.message ? e.message : "blob store error") });

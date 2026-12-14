@@ -39,7 +39,7 @@ async function signUrl(storagePath, expiresIn) {
 }
 
 const ROUND_COLS = "id,proposal_id,round_no,from_party,rent_basis,rent_basis_label," +
-  "base_rent_psf,opex_psf,size_sf,term_months,annual_escalation_pct,free_rent_months,ti_psf,summary";
+  "base_rent_psf,opex_psf,size_sf,term_months,annual_escalation_pct,free_rent_months,ti_psf";
 
 // Portal path: a logged-in client (or a broker previewing) opens a deal by id with
 // their Supabase token instead of a passcode. Clients must hold an active

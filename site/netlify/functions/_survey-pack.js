@@ -74,13 +74,26 @@ function normSuite(s) { return String(s == null ? "" : s).trim().toLowerCase().r
 
 // Static catalog availabilities + tracker rows for one building. A tracker row
 // (fresher: flyer/broker-confirmed) REPLACES the static row for the same suite;
-// new suites append, largest first.
+// new suites append, largest first. A row marked leased / in-lease / withdrawn
+// (and no active row for the same suite) REMOVES that static suite instead.
+var GONE_STATUS = { "leased": 1, "in-lease": 1, "withdrawn": 1 };
 function mergeAvailabilities(staticAvails, spaceRows, ctx) {
-  var out = (staticAvails || []).map(function (a) { return Object.assign({}, a); });
+  var activeRows = [], gone = {}, live = {};
+  (spaceRows || []).forEach(function (r) {
+    var k = normSuite(r && r.suite);
+    if (r && GONE_STATUS[r.status] === 1) { if (k) gone[k] = 1; return; }
+    if (r && r.status != null && r.status !== "active") return;
+    if (k) live[k] = 1;
+    activeRows.push(r);
+  });
+  var out = (staticAvails || []).filter(function (a) {
+    var k = normSuite(a && a.suite);
+    return !(k && gone[k] && !live[k]);
+  }).map(function (a) { return Object.assign({}, a); });
   var bySuite = {};
   out.forEach(function (a, i) { var k = normSuite(a.suite); if (k) bySuite[k] = i; });
   var fresh = [];
-  (spaceRows || []).forEach(function (r) {
+  activeRows.forEach(function (r) {
     var av = spaceToAvail(r, ctx);
     var k = normSuite(av.suite);
     if (k && bySuite[k] != null) out[bySuite[k]] = av;

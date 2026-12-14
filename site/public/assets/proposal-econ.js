@@ -58,7 +58,8 @@
     // Only worth a chip when there is an opex load to add — with no opex the
     // gross equivalent is just the base rent again, and two identical dollar
     // figures side by side reads like a bug.
-    if (num(e.opex_psf)) add("≈ Gross", money(grossEquiv(e)) + "/SF/mo");
+    var g = grossEquiv(e);
+    if (num(e.opex_psf) && money(g)) add("≈ Gross", money(g) + "/SF/mo");
     add("Size", num(e.size_sf) == null ? null : Number(e.size_sf).toLocaleString() + " SF");
     add("Term", term(e));
     add("Escalation", num(e.annual_escalation_pct) == null ? null : num(e.annual_escalation_pct) + "%");

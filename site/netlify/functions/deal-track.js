@@ -37,9 +37,10 @@ exports.handler = async (event) => {
     const pr = await sb.rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=role&limit=1");
     const me = (pr.ok && Array.isArray(pr.data) && pr.data[0]) || null;
     if (!me || me.role !== "client") return json(200, { ok: true });   // preview: no-op
-    const dr = await sb.rest("deals?id=eq." + encodeURIComponent(body.dealId) + "&select=id,org_id,hs_company_id&limit=1");
+    const dr = await sb.rest("deals?id=eq." + encodeURIComponent(body.dealId) + "&select=id,org_id,hs_company_id,stage&limit=1");
     const deal = (dr.ok && Array.isArray(dr.data) && dr.data[0]) || null;
     if (!deal || !deal.org_id || !deal.hs_company_id) return json(200, { ok: false });
+    if (deal.stage === "dead") return json(200, { ok: false });   // dark, as on the passcode path
     const g = await sb.rest("client_access?user_id=eq." + encodeURIComponent(user.id) +
       "&org_id=eq." + encodeURIComponent(deal.org_id) +
       "&hs_company_id=eq." + encodeURIComponent(deal.hs_company_id) + "&active=eq.true&select=id&limit=1");
@@ -62,7 +63,10 @@ exports.handler = async (event) => {
   }
 
   try {
-    const extra = body.detail ? String(body.detail).slice(0, 160) : null;
+    let extra = body.detail ? String(body.detail).slice(0, 160) : null;
+    // Only a verified portal login may put an email first — deals.html reads a leading
+    // email as WHO opened it, so a passcode visitor can't claim someone's identity.
+    if (!who && extra && /^[^\s·]*@/.test(extra)) extra = null;
     const detail = who ? (extra ? who + " · " + extra : who) : extra;
     await sb.rest("deal_events", {
       method: "POST",

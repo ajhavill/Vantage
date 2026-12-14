@@ -70,9 +70,10 @@ exports.handler = async (event) => {
   const fullName = String(body.fullName || "").slice(0, 200) || null;
 
   // the inviter must be a broker-side user with an org
-  const prof = await rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=org_id,role&limit=1");
+  // (active, from brokerFromToken's rule: a deactivated broker can't invite)
+  const prof = await rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=org_id,role,active&limit=1");
   const me = (prof.ok && Array.isArray(prof.data) && prof.data[0]) || null;
-  if (!me || me.role === "client" || !me.org_id) return json(403, { error: "Only brokers can send portal invites." });
+  if (!me || me.role === "client" || !me.org_id || me.active === false) return json(403, { error: "Only brokers can send portal invites." });
 
   // does this email already have an account?
   const existing = await rest("profiles?email=eq." + encodeURIComponent(email) + "&select=id,role&limit=1");

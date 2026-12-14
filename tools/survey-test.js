@@ -90,6 +90,15 @@ ok("tracker row replaces same suite ('Suite 310' == '310')", merged[1].sf === 68
 ok("static row without conflict kept", merged[0].suite === "500" && merged[0].sf === 11450);
 ok("new suites appended largest first", merged[2].suite === "1200" && merged[3].suite === "120", merged.map(function (a) { return a.suite; }));
 ok("count = 2 static + 2 new", merged.length === 4, merged.length);
+const goneMerged = SP.mergeAvailabilities(CATALOG[0].availabilities, [
+  { suite: "500", sf: 11450, status: "leased", source: "manual" },
+  { suite: "310", sf: 6720, status: "withdrawn", source: "flyer" },
+  { suite: "310", sf: 6900, asking_rate: 5.4, rate_period: "mo", status: "active", source: "flyer" },
+  { suite: "900", sf: 3000, status: "in-lease", source: "flyer" }
+], CTX);
+ok("leased tracker row drops the stale static suite", !goneMerged.some(function (a) { return a.suite === "500"; }), goneMerged);
+ok("an active row for the same suite wins over a withdrawn one", goneMerged.length === 1 && goneMerged[0].sf === 6900, goneMerged);
+ok("non-active rows are never published as new suites", !goneMerged.some(function (a) { return a.suite === "900"; }));
 
 /* ---------------- availsToSuites (dossier tuples) ---------------- */
 console.log("\n== availsToSuites ==");

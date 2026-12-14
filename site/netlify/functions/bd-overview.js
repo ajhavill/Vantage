@@ -18,25 +18,56 @@ const hub = require("./_hubspot");
 
 const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
 
+// Read every row of a PostgREST query, a page at a time: the server caps one
+// response at max-rows (1000 by default) whatever `limit` asks for, and says
+// nothing about the rest. `path` must carry an order so pages don't overlap.
+async function readAll(path) {
+  const all = [];
+  for (let page = 0; page < 100; page++) {
+    const r = await sb.rest(path + "&limit=1000&offset=" + (page * 1000));
+    if (!r.ok) return { ok: false, status: r.status, data: all };
+    const got = Array.isArray(r.data) ? r.data : [];
+    all.push.apply(all, got);
+    if (got.length < 1000) break;
+  }
+  return { ok: true, data: all };
+}
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// One HubSpot count. Its search API allows a few requests a second: the
+// searches are spaced out, and a rate-limited one is retried once. null = the
+// count couldn't be read (never shown as a real 0).
+async function hsCount(filter) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await pause(attempt ? 1100 : 250);
+    const r = await hub.hs("/crm/v3/objects/contacts/search", {
+      method: "POST",
+      body: JSON.stringify({ filterGroups: [{ filters: [filter] }], limit: 1, properties: ["email"] })
+    });
+    if (r.ok && r.data && typeof r.data.total === "number") return r.data.total;
+    if (r.status !== 429) return null;
+  }
+  return null;
+}
+
 async function hubspotFunnel() {
   if (!hub.configured()) return { connected: false, options: [] };
   const def = await hub.hs("/crm/v3/properties/contacts/marketing_program_status");
   if (!def.ok || !def.data || !Array.isArray(def.data.options)) return { connected: true, options: [], error: "status property unreadable" };
 
   const options = [];
+  let missed = 0;
   for (const o of def.data.options) {
-    const r = await hub.hs("/crm/v3/objects/contacts/search", {
-      method: "POST",
-      body: JSON.stringify({ filterGroups: [{ filters: [{ propertyName: "marketing_program_status", operator: "EQ", value: o.value }] }], limit: 1, properties: ["email"] })
-    });
-    options.push({ value: o.value, label: o.label, count: (r.ok && r.data && r.data.total) || 0 });
+    const count = await hsCount({ propertyName: "marketing_program_status", operator: "EQ", value: o.value });
+    if (count == null) missed++;
+    options.push({ value: o.value, label: o.label, count: count });
   }
   // due now (today or overdue)
-  const due = await hub.hs("/crm/v3/objects/contacts/search", {
-    method: "POST",
-    body: JSON.stringify({ filterGroups: [{ filters: [{ propertyName: "next_touch_date", operator: "LTE", value: String(Date.now()) }] }], limit: 1, properties: ["email"] })
-  });
-  return { connected: true, options: options, dueNow: (due.ok && due.data && due.data.total) || 0 };
+  const dueNow = await hsCount({ propertyName: "next_touch_date", operator: "LTE", value: String(Date.now()) });
+  if (dueNow == null) missed++;
+  const out = { connected: true, options: options, dueNow: dueNow };
+  if (missed) out.error = missed + " HubSpot count" + (missed === 1 ? "" : "s") + " couldn't be read — the numbers shown are incomplete";
+  return out;
 }
 
 // Who is in the outreach program on Vantage's own prospect roster, by status.
@@ -46,7 +77,7 @@ const ENROLL_LABELS = [["active", "In outreach"], ["responded", "Responded"], ["
 // dueNow counts people due a touch that isn't drafted yet: someone whose touch
 // is already waiting on Today is counted there, not twice.
 async function prospectProgram(orgId, drafted) {
-  const r = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&select=id,status,next_touch_date,warm&limit=10000");
+  const r = await readAll("prospect_enrollments?org_id=eq." + orgId + "&select=id,status,next_touch_date,warm&order=id.asc");
   if (!r.ok) return { enabled: false, total: 0, dueNow: 0, warm: 0, options: [] };
   const rows = r.data || [];
   const today = new Date().toISOString().slice(0, 10);
@@ -89,7 +120,7 @@ exports.handler = async (event) => {
 
   // Everything waiting on Today, lightly: the list below is capped at 100 rows,
   // but the counts must cover all of it.
-  const openR = await sb.rest("bd_queue?org_id=eq." + orgId + "&status=in.(pending,failed)&select=enrollment_id,source,due_date&limit=20000");
+  const openR = await readAll("bd_queue?org_id=eq." + orgId + "&status=in.(pending,failed)&select=id,enrollment_id,source,due_date&order=id.asc");
   const open = openR.data || [];
   const drafted = {}, byDue = {};
   open.forEach((x) => {

@@ -99,8 +99,8 @@
       <div class="iq-f"><label>Your email</label><input type="email" id="q_contact_email" placeholder="you@company.com"></div>
     </div>
     <div class="iq-row2">
-      <div class="iq-f"><label>Current team size <span class="hint">(headcount in the office)</span></label><input type="number" id="q_headcount" min="1" placeholder="e.g. 24"></div>
-      <div class="iq-f"><label>Expected size in 2–3 years</label><input type="number" id="q_headcount_future" min="1" placeholder="e.g. 40"></div>
+      <div class="iq-f"><label>Current team size <span class="hint">(headcount in the office)</span></label><input type="text" inputmode="numeric" id="q_headcount" placeholder="e.g. 24"></div>
+      <div class="iq-f"><label>Expected size in 2–3 years</label><input type="text" inputmode="numeric" id="q_headcount_future" placeholder="e.g. 40"></div>
     </div>
   </section>
 
@@ -109,7 +109,7 @@
     <h2><span class="step">2</span> Your space needs</h2>
     <div class="sh">Don't worry if you're unsure — we can estimate from your headcount.</div>
     <div class="iq-row2">
-      <div class="iq-f"><label>Square footage needed <span class="hint">(leave blank if unsure)</span></label><input type="number" id="q_sf" min="0" step="100" placeholder="e.g. 6000"></div>
+      <div class="iq-f"><label>Square footage needed <span class="hint">(leave blank if unsure)</span></label><input type="text" inputmode="numeric" id="q_sf" placeholder="e.g. 6000"></div>
       <div class="iq-f"><label>Parking needed <span class="hint">(spaces or ratio)</span></label><input type="text" id="q_parking" placeholder="e.g. 12 spaces"></div>
     </div>
     <div class="iq-f"><label>Layout preference</label>
@@ -229,8 +229,13 @@
   var slug=qs('i')||'';
 
   // validate the link + personalize the header
+  function linkInactive(msg){
+    document.getElementById('iqForm').innerHTML='<div class="iq-hero"><h1>This link isn’t active</h1><p>'+esc(msg)+'</p></div>';
+  }
   (function loadIntake(){
-    if(!slug){ return; } // allow a bare preview with no slug
+    // no ?i= (e.g. cut off in an email): say so now, not after they fill the whole form.
+    // ?preview=1 still shows the bare form.
+    if(!slug){ if(!qs('preview')) linkInactive('This questionnaire link is incomplete. Please ask your broker for a fresh link.'); return; }
     fetch('/.netlify/functions/get-intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug:slug})})
       .then(function(r){ return r.text().then(function(t){ var d=null; try{d=JSON.parse(t);}catch(e){} if(!r.ok) throw new Error((d&&d.error)||('Error '+r.status)); return d; }); })
       .then(function(d){
@@ -246,8 +251,7 @@
       })
       .catch(function(e){
         // invalid / unknown link -> friendly message instead of a dead form
-        document.getElementById('iqForm').innerHTML='<div class="iq-hero"><h1>This link isn’t active</h1>'+
-          '<p>'+esc(/failed to fetch|networkerror|load failed/i.test(e.message)?'We couldn’t reach the server. Please check your connection and reopen the link.':'This questionnaire link isn’t valid or has expired. Please ask your broker for a fresh link.')+'</p></div>';
+        linkInactive(/failed to fetch|networkerror|load failed/i.test(e.message)?'We couldn’t reach the server. Please check your connection and reopen the link.':'This questionnaire link isn’t valid or has expired. Please ask your broker for a fresh link.');
       });
   })();
 

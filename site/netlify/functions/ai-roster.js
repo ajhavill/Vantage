@@ -58,7 +58,13 @@ exports.handler = async (event) => {
 
   let rows = String(body.rows || "").trim();
   if (!rows) return json(400, { error: "No roster text to read." });
-  if (rows.length > 60000) rows = rows.slice(0, 60000); // keep the request bounded
+  // Keep the request bounded — but say so, so a partial roster is never saved as the whole team.
+  let truncated = false;
+  if (rows.length > 60000) {
+    rows = rows.slice(0, 60000);
+    rows = rows.slice(0, Math.max(rows.lastIndexOf("\n"), 0) || rows.length); // don't hand Claude a half row
+    truncated = true;
+  }
 
   const prompt =
     "You are parsing a commercial real estate prospect's team roster, exported from a spreadsheet to the plain text below. " +
@@ -82,7 +88,7 @@ exports.handler = async (event) => {
       },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 4096,
+        max_tokens: 16000,
         output_config: { format: { type: "json_schema", schema: SCHEMA } },
         messages: [{ role: "user", content: prompt }]
       })
@@ -103,6 +109,11 @@ exports.handler = async (event) => {
     return json(200, { configured: true, people: [], note: "The roster could not be read automatically." });
   }
 
+  // Cut off at the output cap: the JSON is incomplete, and retrying gives the same result.
+  if (data && data.stop_reason === "max_tokens") {
+    return json(413, { error: "This roster is too large to read in one pass — split the file into smaller pieces and try again." });
+  }
+
   // With output_config.format, the first text block is valid JSON matching SCHEMA.
   const block = data && Array.isArray(data.content) && data.content.find(function (b) { return b.type === "text"; });
   let parsed = null;
@@ -111,5 +122,7 @@ exports.handler = async (event) => {
     return json(502, { error: "The AI response could not be read. Please try again." });
   }
 
-  return json(200, { configured: true, model: MODEL, people: parsed.people, note: parsed.note || "" });
+  let note = parsed.note || "";
+  if (truncated) note = ("The roster was too long to read in full — only the first " + rows.split("\n").length + " rows were read; split the file to include everyone. " + note).trim();
+  return json(200, { configured: true, model: MODEL, people: parsed.people, note: note, truncated: truncated });
 };

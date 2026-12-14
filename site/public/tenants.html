@@ -188,20 +188,31 @@ window.TEN = (function(){
   function $(id){ return document.getElementById(id); }
   function esc(s){ return (s==null?'':String(s)).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
   function fnum(v){ return v==null?'—':Number(v).toLocaleString(); }
-  function fdate(s){ if(!s) return '—'; var d=new Date(s); return isNaN(d)?'—':d.toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}); }
+  function fdate(s){ if(!s) return '—'; var d=new Date(s); if(isNaN(d)) return '—';
+    // calendar days (YYYY-MM-DD or UTC midnight) are shown as that day, not shifted to local time
+    var dayOnly=/^\d{4}-\d{2}-\d{2}(T00:00:00(\.000)?Z)?$/.test(String(s));
+    return d.toLocaleDateString(undefined,dayOnly?{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'}:{year:'numeric',month:'short',day:'numeric'}); }
 
   /* ---------- auth gate (same pattern as deals.html) ---------- */
+  var _appBooted=false;
   function showApp(session){
     $('authGate').style.display='none';
-    me=session.user; token=session.access_token;
+    me=session.user; token=session.access_token; // keep the token fresh across refreshes
     var chip=$('userChip'); if(chip){ chip.style.display='inline-flex'; $('userEmail').textContent=me.email||''; }
-    // Reveal the HubSpot setup button only for a platform_admin (RLS lets you read your own profile).
-    sb.from('profiles').select('role').eq('id', me.id).single().then(function(r){
-      if(r && r.data && r.data.role==='platform_admin'){ var el=$('hsSetup'); if(el) el.style.display=''; }
-    }).catch(function(){});
-    reload(false);
+    // Boot once: INITIAL_SESSION + getSession, TOKEN_REFRESHED and tab-focus SIGNED_IN
+    // must not reload the grid (double industry options, lost map pan/zoom mid-pitch).
+    if(_appBooted) return;
+    _appBooted=true;
+    // Defer Supabase work OUT of the auth callback (can deadlock supabase-js).
+    setTimeout(function(){
+      // Reveal the HubSpot setup button only for a platform_admin (RLS lets you read your own profile).
+      sb.from('profiles').select('role').eq('id', me.id).single().then(function(r){
+        if(r && r.data && r.data.role==='platform_admin'){ var el=$('hsSetup'); if(el) el.style.display=''; }
+      }).catch(function(){});
+      reload(false);
+    },0);
   }
-  function showLogin(){ $('authGate').style.display='flex'; var c=$('userChip'); if(c) c.style.display='none'; }
+  function showLogin(){ _appBooted=false; $('authGate').style.display='flex'; var c=$('userChip'); if(c) c.style.display='none'; }
   function bindAuth(){
     if(!window.supabase){ $('agErr').textContent='Could not reach the login service. Refresh and try again.'; return; }
     sb=window.supabase.createClient(SUPA_URL, SUPA_ANON);
@@ -218,7 +229,10 @@ window.TEN = (function(){
     $('agBtn').addEventListener('click',login);
     $('agPass').addEventListener('keydown',function(e){ if(e.key==='Enter') login(); });
     $('signOutBtn').addEventListener('click',async function(){ await sb.auth.signOut(); location.reload(); });
-    sb.auth.onAuthStateChange(function(_e,session){ if(session) showApp(session); else showLogin(); });
+    sb.auth.onAuthStateChange(function(evt,session){
+      if(evt==='SIGNED_OUT'){ showLogin(); return; }
+      if(session) showApp(session);
+    });
     sb.auth.getSession().then(function(r){ if(r&&r.data&&r.data.session) showApp(r.data.session); else showLogin(); });
   }
 
@@ -278,12 +292,13 @@ window.TEN = (function(){
     Object.keys(byB).forEach(function(bid){
       var b=BUILD[bid], list=byB[bid];
       var top=list.reduce(function(m,t){ return Math.max(m, t.propensity.score); },0);
-      var col=scoreColor(top);
+      var pitch=(mode==='pitch'); // client-facing: no score colours or numbers
+      var col=pitch?'#6B7480':scoreColor(top);
       var icon=L.divIcon({className:'', iconSize:[18,18], html:'<div style="width:16px;height:16px;border-radius:50%;background:'+col+';border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.35)"></div>'});
       var m=L.marker([b.lat,b.lng],{icon:icon});
       var pop='<b style="font:700 13px Hanken Grotesk">'+esc(b.name)+'</b><br><span style="font:500 11px Hanken Grotesk;color:#6B7480">'+esc(b.addr||'')+'</span><hr style="border:0;border-top:1px solid #EBEDF0;margin:6px 0">'
-        + list.sort(function(a,c){return c.propensity.score-a.propensity.score;}).map(function(t){
-            return '<div style="font:500 12px Hanken Grotesk;margin:2px 0"><span style="display:inline-block;width:22px;font:700 11px JetBrains Mono;color:'+scoreColor(t.propensity.score)+'">'+t.propensity.score+'</span> '+esc(t.name)+(t.renewalFlag?' <span style="color:#3F8F6B">●</span>':'')+'</div>';
+        + list.sort(function(a,c){return pitch?String(a.name).localeCompare(String(c.name)):c.propensity.score-a.propensity.score;}).map(function(t){
+            return '<div style="font:500 12px Hanken Grotesk;margin:2px 0">'+(pitch?'':'<span style="display:inline-block;width:22px;font:700 11px JetBrains Mono;color:'+scoreColor(t.propensity.score)+'">'+t.propensity.score+'</span> ')+esc(t.name)+(t.renewalFlag?' <span style="color:#3F8F6B">●</span>':'')+'</div>';
           }).join('');
       m.bindPopup(pop);
       cluster.addLayer(m); pts.push([b.lat,b.lng]);
@@ -468,8 +483,8 @@ window.TEN = (function(){
   }
   function closeDrawer(){ drawerSeq++; $('scrim').classList.remove('on'); var d=$('drawer'); d.classList.remove('on'); d.setAttribute('aria-hidden','true'); }
   async function addSnap(id){
-    var n=Number($('snapN').value); var msg=$('snapMsg');
-    if(!Number.isInteger(n)||n<0){ msg.textContent='Enter a whole number.'; return; }
+    var raw=String($('snapN').value||'').trim(); var n=Number(raw); var msg=$('snapMsg');
+    if(raw===''||!Number.isInteger(n)||n<0){ msg.textContent='Enter a whole number.'; return; }
     msg.textContent='Saving…';
     try{ await callFn('tenant-snapshot', {companyId:id, headcount:n, source:'manual'});
       msg.textContent='Saved.'; await reload(true); openDrawer(id);

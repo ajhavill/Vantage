@@ -44,7 +44,18 @@ async function listCompanies() {
     after = r.data && r.data.paging && r.data.paging.next && r.data.paging.next.after;
     if (!after) break;
   }
-  return { companies: out };
+  // still more pages past the cap -> say so, so the UI doesn't treat it as complete
+  return { companies: out, truncated: !!after };
+}
+
+// The HubSpot token is one firm's portal. Only that firm's brokers may read or
+// write it (same rule as comps-hubspot-webhook: VANTAGE_HUBSPOT_ORG_ID, or the
+// only org on a single-firm instance).
+async function hubspotOrg() {
+  if (process.env.VANTAGE_HUBSPOT_ORG_ID) return process.env.VANTAGE_HUBSPOT_ORG_ID;
+  const r = await rest("orgs?select=id&limit=2");
+  if (r.ok && Array.isArray(r.data) && r.data.length === 1) return r.data[0].id;
+  return null;
 }
 
 exports.handler = async (event) => {
@@ -60,18 +71,28 @@ exports.handler = async (event) => {
   if (!user) return json(401, { error: "Your session has expired — please sign in again." });
 
   try {
+    // HubSpot counts as connected only for the firm that owns the portal
+    const hsOk = hsConfigured() && (await hubspotOrg()) === user.org_id;
+
     if (body.action === "list") {
-      if (!hsConfigured()) return json(200, { configured: false, companies: [] });
+      if (!hsOk) return json(200, { configured: false, companies: [] });
       const r = await listCompanies();
       if (r.error) return json(502, { error: "HubSpot read failed: " + r.error });
-      return json(200, { configured: true, companies: r.companies });
+      return json(200, { configured: true, companies: r.companies, truncated: r.truncated });
     }
 
     if (body.action === "create") {
       const name = String((body.client && body.client.name) || "").trim();
       if (!name) return json(400, { error: "A client name is required." });
-      if (!hsConfigured()) return json(200, { configured: false }); // UI keeps a local draft instead
+      if (!hsOk) return json(200, { configured: false }); // UI keeps a local draft instead
       const props = { name: name.slice(0, 200) };
+      // Already in HubSpot under this name? Hand that company back instead of a duplicate.
+      const found = await hs("/crm/v3/objects/companies/search", { method: "POST", body: JSON.stringify({
+        filterGroups: [{ filters: [{ propertyName: "name", operator: "EQ", value: props.name }] }],
+        properties: HS_PROPS, limit: 1
+      }) });
+      const hit = found.ok && found.data && Array.isArray(found.data.results) && found.data.results[0];
+      if (hit) return json(200, { configured: true, company: shape(hit), existing: true });
       if (body.client.industry) props.industry = String(body.client.industry).slice(0, 100);
       if (body.client.domain) props.domain = String(body.client.domain).slice(0, 200);
       const r = await hs("/crm/v3/objects/companies", { method: "POST", body: JSON.stringify({ properties: props }) });

@@ -61,7 +61,7 @@ const BUSY = "This touch is already being handled (another request got to it fir
 // The program definition now lives in bd_templates (builder). Load the org's
 // steps once per invocation; falls back to the built-in default program.
 async function loadSteps(orgId) {
-  const tr = await sb.rest("bd_templates?org_id=eq." + orgId + "&select=step,touch_type,subject,body,label,day_offset,attachment_path");
+  const tr = await sb.rest("bd_templates?org_id=eq." + orgId + "&select=id,step,touch_type,subject,body,label,day_offset,attachment_path");
   return bd.stepsFrom(tr.data || []);
 }
 
@@ -129,7 +129,7 @@ function sendingProblem() {
   if (!(process.env.RESEND_FROM || process.env.EMAIL_FROM)) return "No from-address configured (RESEND_FROM / EMAIL_FROM). Nothing was sent.";
   return null;
 }
-const PLACEHOLDER = "This email has no text of its own yet (the program step is blank). Write it with Edit, or Skip it.";
+const PLACEHOLDER = "This email isn't finished: it has no text of its own yet, or still has a [placeholder] in it. Write it with Edit, or Skip it.";
 
 // Advance whichever roster the row came from. A touch that isn't a program
 // step (a warm call, a meeting follow-up, a note on the news) has nothing to
@@ -160,7 +160,7 @@ async function advanceHubSpot(row, steps) {
   if (!hub.configured() || !row.step || row.source !== "cadence") return { advanced: false, why: "not a cadence touch or HubSpot off" };
   if (!steps) steps = await loadSteps(row.org_id);
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-  const adv = bd.advance(row.step, steps, today);
+  const adv = bd.advance(donePosition(row, steps), steps, today);
   const props = { marketing_program_step: String(adv.step) };
   if (adv.next_touch_date) props.next_touch_date = adv.next_touch_date;
   if (adv.next_touch_type) props.next_touch_type = adv.next_touch_type;
@@ -283,6 +283,8 @@ exports.handler = async (event) => {
   if (!row || row.org_id !== orgId) return okJSON({ error: "Queue item not found." });
 
   if (action === "save") {
+    // a touch that already went out (or was skipped) keeps the text it had
+    if (!actionable(row)) return okJSON({ error: "This touch is no longer waiting (it was " + row.status + ") — nothing was changed." });
     const r = await patchQueue(row.id, { subject: body.subject != null ? String(body.subject) : row.subject, body: body.body != null ? String(body.body) : row.body });
     return okJSON({ ok: r.ok, row: r.data && r.data[0] });
   }
@@ -308,8 +310,9 @@ exports.handler = async (event) => {
       }
       return okJSON({ ok: true, row: claimed });
     }
-    const r = await patchQueue(row.id, { status: "skipped" });
-    return okJSON({ ok: r.ok, row: r.data && r.data[0] });
+    // an email that was sent (or a call/letter that was done) stays on the record as it happened
+    if (row.status === "skipped") return okJSON({ ok: true, row: row });
+    return okJSON({ error: "This touch is no longer waiting (it was " + row.status + ") — nothing was changed." });
   }
 
   if (action === "send") {
@@ -317,6 +320,13 @@ exports.handler = async (event) => {
     if (row.status === "sent") return okJSON({ error: "Already sent." });
     if (!actionable(row)) return okJSON({ error: "This email is no longer waiting to go out (it was " + row.status + ") — nothing was sent." });
     if (bd.isPlaceholderEmail(row)) return okJSON({ error: PLACEHOLDER });
+    // A program email or a note on the news goes only to someone still in
+    // outreach: once they replied, met or were stopped, it must not go out.
+    if (row.enrollment_id && (row.source === "cadence" || row.source === "signal")) {
+      const er = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + encodeURIComponent(row.enrollment_id) + "&select=status&limit=1");
+      const st = er.ok && Array.isArray(er.data) && er.data[0] ? er.data[0].status : null;
+      if (st !== "active") return okJSON({ error: er.ok ? "This person is no longer in outreach (" + (st || "not found") + ") — nothing was sent." : "Couldn't check this person's outreach status — nothing was sent." });
+    }
     // claim the row as sent BEFORE sending: only one request can, so a double
     // click or a second tab never sends the email twice
     const claimed = await claimQueue(row.id, orgId, { status: "sent", sent_at: new Date().toISOString(), error: null });

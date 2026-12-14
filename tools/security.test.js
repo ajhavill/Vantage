@@ -44,7 +44,7 @@ const post = (fn, body, headers) => require(FN + fn + ".js").handler({ httpMetho
   r = await post("deal-send-email", { token: "broker", to: "x@example.com", subject: "s", body: "b", dealId: "11111111-1111-1111-1111-111111111111" });
   ok(/wasn't found/.test(r.body) && mails.length === 0, "a broker cannot send on a deal they don't own");
   r = await post("deal-send-email", { token: "broker", to: "x@example.com", subject: "s", body: "b", replyTo: "attacker@example.net" });
-  ok(mails.length === 1 && !mails[0].reply_to, "reply-to can only be the sender's own address");
+  ok(mails.length === 1 && mails[0].reply_to === "broker@example.com", "reply-to is always the signed-in sender, never a caller-supplied address");
 
   mails = [];
   r = await post("submit-intake", { slug: "abcdef123", responses: { company: "Acme", amenities: { coffee: "<img src=x onerror=alert(1)>", dining: 3, gym: "2" }, __deal: { id: "evil" }, __rosterAI: { people: [] }, areas: ["A", "B"] } }, { "x-forwarded-host": "evil.example" });

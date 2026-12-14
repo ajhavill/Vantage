@@ -50,15 +50,24 @@ async function sendBrief(fromAddr, toAddr, clientName, items) {
 // Returns [{deal_id, owner_id, title, due_date, priority}].
 function computeTasks(deals, absts, tasks, base) {
   const dealById = {}; (deals || []).forEach((d) => { dealById[d.id] = d; });
-  // idempotency: a task is "already there" if same deal + same title exists (done or not)
-  const seen = new Set(); (tasks || []).forEach((t) => seen.add((t.deal_id || "") + "|" + (t.title || "")));
+  // idempotency: a task is "already there" if same deal + same title + same due
+  // date exists (done or not). The date matters: an extended lease's new
+  // expiration, or two key dates sharing a label, are different reminders.
+  // The renewal task's due date can float to "today", so it keys on its title
+  // alone (the title already carries the expiration date).
+  const seen = new Set();
+  (tasks || []).forEach((t) => {
+    seen.add((t.deal_id || "") + "|" + (t.title || ""));
+    seen.add((t.deal_id || "") + "|" + (t.title || "") + "|" + String(t.due_date || "").slice(0, 10));
+  });
 
   const toCreate = [];
-  function plan(deal, title, dueDate, priority) {
+  function plan(deal, title, dueDate, priority, titleOnly) {
     if (!deal || !deal.owner_id) return;
-    const key = deal.id + "|" + title;
+    const key = deal.id + "|" + title + (titleOnly ? "" : "|" + iso(dueDate));
     if (seen.has(key)) return;
     seen.add(key);
+    seen.add(deal.id + "|" + title);
     toCreate.push({ deal_id: deal.id, owner_id: deal.owner_id, title: title, due_date: iso(dueDate), priority: priority });
   }
 
@@ -81,7 +90,7 @@ function computeTasks(deals, absts, tasks, base) {
         const dStart = daysUntil(start, base);
         if (dStart <= RENEWAL_WINDOW_DAYS && daysUntil(exp, base) > 60) {
           const due = dStart < 0 ? base : start;   // if we're already past the ideal start, make it due now
-          plan(deal, "🔄 Start renewal conversation (lease expires " + fmt(exp) + ")", due, "high");
+          plan(deal, "🔄 Start renewal conversation (lease expires " + fmt(exp) + ")", due, "high", true);
         }
       }
     }
@@ -134,20 +143,29 @@ exports.handler = async () => {
   // scheduled trigger), so briefings send at most once per ~20h regardless of who
   // hits it. Task creation above stays idempotent, so extra invocations are no-ops.
   // The cron_runs table is service_role-only (RLS on, no policies) — see cron-runs.sql.
-  let mayEmail = true;
+  // Claim the slot BEFORE sending with an atomic compare-and-set, so racing
+  // invocations can't both win: only the run whose conditional PATCH (or first-ever
+  // INSERT) actually returns a row may email.
+  let mayEmail = false;
   try {
-    const r = await sb.rest("cron_runs?name=eq.deal-critical-dates&select=last_run&limit=1");
-    const last = r.data && r.data[0] && new Date(r.data[0].last_run);
-    if (last && !isNaN(last) && (Date.now() - last.getTime()) < 20 * 3600000) mayEmail = false;
-    // claim the slot BEFORE sending so racing invocations can't double-send
-    if (mayEmail) {
-      const up = await sb.rest("cron_runs?on_conflict=name", {
+    const nowIso = new Date().toISOString();
+    const cutoff = new Date(Date.now() - 20 * 3600000).toISOString();
+    const up = await sb.rest("cron_runs?name=eq.deal-critical-dates&last_run=lt." + encodeURIComponent(cutoff), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+      body: JSON.stringify({ last_run: nowIso })
+    });
+    if (up.ok && Array.isArray(up.data) && up.data.length) mayEmail = true;
+    else if (up.ok) {
+      // no stale row: either it ran recently, or this is the very first run
+      const ins = await sb.rest("cron_runs?on_conflict=name", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify({ name: "deal-critical-dates", last_run: new Date().toISOString() })
+        headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" },
+        body: JSON.stringify({ name: "deal-critical-dates", last_run: nowIso })
       });
-      if (!up.ok) mayEmail = false;   // couldn't claim the slot (e.g. migration not run) → fail closed
+      mayEmail = !!(ins.ok && Array.isArray(ins.data) && ins.data.length);
     }
+    // !up.ok (e.g. migration not run) → fail closed
   } catch (e) { mayEmail = false; }   // can't verify the throttle → fail closed, no email
 
   // 3) per-broker briefing of everything due within BRIEF_DAYS (existing + new, not done)

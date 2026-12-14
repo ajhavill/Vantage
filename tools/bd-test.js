@@ -476,3 +476,50 @@ process.on("beforeExit", () => {
     if (saved.from === undefined) delete process.env.RESEND_FROM; else process.env.RESEND_FROM = saved.from;
   }
 })().catch((e) => { failed++; console.error("FAIL — bd-queue-act race block threw: " + (e && e.stack || e)); });
+
+/* ---------- builder edits: a step the person already got is never re-sent ---------- */
+(() => {
+  const ID1 = "aaaaaaaa-0000-0000-0000-000000000001";
+  const row = (id, step, day, type, label) => ({ id: id, step: step, day_offset: day, touch_type: type, label: label, subject: "s", body: label });
+  const v1 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t2", 2, 9, "call", "Call"), row(ID1, 3, 15, "email", "Email 1"), row("t4", 4, 28, "email", "Email 2")]);
+  eq(v1[2].id, ID1, "a builder step keeps its template id");
+  let plan = bd.planProspectTouches([enr({ step: 2, next_touch_date: "2026-07-01" })], v1, TODAY);
+  const key = plan.rows[0].dedup_key;
+  ok(/\|s/.test(key) && key.split("|").pop() === "d15.0", "the drafted key names the builder step and still ends in its day");
+  // the broker moves Email 1 from day 15 to day 18
+  const v2 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t2", 2, 9, "call", "Call"), row(ID1, 3, 18, "email", "Email 1"), row("t4", 4, 28, "email", "Email 2")]);
+  eq(bd.doneFromKey(key, v2), 3, "moving a finished step to a later day still counts it as done");
+  plan = bd.planProspectTouches([enr({ step: 3, last_key: key, next_touch_date: "2026-07-01" })], v2, TODAY);
+  eq(plan.rows[0].step_label, "Step 4/4 — Email 2", "…so Email 1 is not drafted a second time");
+  // the step was deleted: the day tag decides, as before
+  const v3 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t2", 2, 9, "call", "Call"), row("t4", 4, 28, "email", "Email 2")]);
+  eq(bd.doneFromKey(key, v3), 2, "a deleted step falls back to the day tag");
+
+  // HubSpot roster: same protection, while HubSpot still holds the drafted position
+  const hc = (over) => Object.assign({ id: "701", properties: { email: "h@x.com", firstname: "Hal", marketing_program_step: "3", next_touch_date: "2026-07-01" } }, over || {});
+  let h = bd.planTouches([hc()], v1, TODAY);
+  ok(/^701\|4\|2026-07-01\|st4\|d28\.0$/.test(h.rows[0].dedup_key), "a HubSpot key names the builder step too");
+  const hk = "701|3|2026-07-01|s" + ID1 + "|d15.0";
+  const v4 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t0", 9, 5, "call", "Early call"), row("t2", 2, 9, "call", "Call"), row(ID1, 3, 15, "email", "Email 1"), row("t4", 4, 28, "email", "Email 2")]);
+  h = bd.planTouches([hc({ last_key: hk, last_step: 3 })], v4, TODAY);
+  eq(h.rows[0].step_label, "Step 5/5 — Email 2", "HubSpot: a step added earlier doesn't re-send Email 1");
+  h = bd.planTouches([hc({ last_key: hk, last_step: 2 })], v4, TODAY);
+  eq(h.rows[0].step, 4, "HubSpot: a step changed by hand in HubSpot wins over the last touch");
+  h = bd.planTouches([hc({ properties: { email: "h@x.com", marketing_program_step: "0", next_touch_date: "2026-07-01" } })],
+    bd.stepsFrom([{ step: 1, day_offset: 1, touch_type: "email", label: "E", subject: "s", body: "Space in {{submarket}}." }]), TODAY);
+  eq(h.rows[0].body, "Space in .", "no submarket on the HubSpot contact merges blank, never a made-up market");
+})();
+
+/* ---------- unfinished drafts never go out ---------- */
+ok(bd.isPlaceholderEmail({ body: "Thanks — I'll have both to you by [day].", step_label: "Meeting follow-up" }), "a [placeholder] left in the body blocks the send");
+ok(bd.isPlaceholderEmail({ body: "Hi", subject: "Re [company]", step_label: "x" }), "a [placeholder] in the subject blocks it too");
+ok(!bd.isPlaceholderEmail({ body: "Hi Pat, numbers attached.", subject: "Snapshot", step_label: "x" }), "a finished email still sends");
+
+/* ---------- news notes quote the headline, not the publisher ---------- */
+{
+  const d = require("../site/netlify/functions/bd-signals.js")._draft(
+    { contact: { first_name: "Jane" }, company: { name: "Acme Corp" } },
+    { title: "Acme Corp raises $20M Series B - TechCrunch", url: "https://example.com/a" });
+  ok(d.body.indexOf("\"Acme Corp raises $20M Series B\"") > 0 && d.body.indexOf("TechCrunch") < 0, "the publisher suffix is dropped from the quoted headline");
+  ok(d.signal_note.indexOf("TechCrunch") < 0, "…and from the note on the row");
+}

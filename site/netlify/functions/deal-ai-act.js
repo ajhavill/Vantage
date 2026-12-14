@@ -178,23 +178,32 @@ exports.handler = async (event) => {
       if (given(p.commission_status)) {
         if (COMM_ST.indexOf(p.commission_status) < 0) return okJSON({ error: "Unknown commission status — use pending, invoiced or paid." });
         patch.commission_status = p.commission_status;
-        if (p.commission_status === "paid") patch.commission_paid_on = isIsoDate(body.today) ? body.today : today();
       }
       if (!Object.keys(patch).length) return okJSON({ error: "Nothing to update on the commission." });
+      const needCur = patch.commission_status === "paid" || (patch.commission_amount == null && (patch.commission_pct != null || patch.deal_value != null));
+      let c = null;
+      if (needCur) {
+        const cur = await sb.rest("deals?id=eq." + deal.id + "&select=commission_amount,commission_pct,deal_value,commission_status,commission_paid_on&limit=1");
+        c = cur.ok && cur.data && cur.data[0];
+      }
+      // Stamp the paid date only when it becomes paid — re-saying "paid" on a deal
+      // collected last year must not move its collection date (and Collected YTD).
+      if (patch.commission_status === "paid" && !(c && c.commission_status === "paid" && c.commission_paid_on)) {
+        patch.commission_paid_on = isIsoDate(body.today) ? body.today : today();
+      }
       // The % or deal value changed but no amount was given: if the stored amount
-      // was the derived one (old value × old %), re-derive it so the deal doesn't
-      // keep showing a stale dollar figure. A hand-entered amount is left alone.
-      if (patch.commission_amount == null && (patch.commission_pct != null || patch.deal_value != null)) {
-        const cur = await sb.rest("deals?id=eq." + deal.id + "&select=commission_amount,commission_pct,deal_value&limit=1");
-        const c = cur.ok && cur.data && cur.data[0];
-        if (c && c.commission_amount != null && c.commission_pct != null && c.deal_value != null) {
+      // was the derived one (old value × old %), or there is none yet, derive it so
+      // the deal doesn't show a stale or missing dollar figure. A hand-entered
+      // amount is left alone.
+      if (patch.commission_amount == null && (patch.commission_pct != null || patch.deal_value != null) && c) {
+        const nv = patch.deal_value != null ? patch.deal_value : (c.deal_value != null ? Number(c.deal_value) : null);
+        const np = patch.commission_pct != null ? patch.commission_pct : (c.commission_pct != null ? Number(c.commission_pct) : null);
+        let derive = c.commission_amount == null;
+        if (!derive && c.commission_pct != null && c.deal_value != null) {
           const oldDerived = Math.round(Number(c.deal_value) * Number(c.commission_pct) / 100);
-          if (Math.abs(Number(c.commission_amount) - oldDerived) <= 1) {
-            const nv = patch.deal_value != null ? patch.deal_value : Number(c.deal_value);
-            const np = patch.commission_pct != null ? patch.commission_pct : Number(c.commission_pct);
-            patch.commission_amount = Math.round(nv * np / 100);
-          }
+          derive = Math.abs(Number(c.commission_amount) - oldDerived) <= 1;
         }
+        if (derive && nv != null && np != null) patch.commission_amount = Math.round(nv * np / 100);
       }
       const fail = await write("deals?id=eq." + deal.id, "PATCH", patch);
       if (fail) return fail;
@@ -223,11 +232,12 @@ exports.handler = async (event) => {
         if (BASES.indexOf(basis) < 0) return okJSON({ error: "Unknown rent basis “" + String(p.rent_basis).slice(0, 30) + "” — use one of " + BASES.join(", ") + "." });
       }
       // Rent on a round is $/SF per MONTH. A yearly rate (stated, or an office rate
-      // above ~$15/SF) is almost always a slip — ask rather than store it 12× too high.
+      // above ~$15/SF, or opex above ~$5/SF — opex is usually quoted yearly) is almost
+      // always a slip — ask rather than store it 12× too high.
       const rentChk = [["base_rent_psf", "base rent"], ["opex_psf", "opex"]];
       for (let i = 0; i < rentChk.length; i++) {
         const k = rentChk[i][0], f = F[k];
-        if (f.v != null && (f.yearly || (k === "base_rent_psf" && f.v > 15 && p.rent_period !== "month"))) {
+        if (f.v != null && (f.yearly || (f.v > (k === "base_rent_psf" ? 15 : 5) && p.rent_period !== "month"))) {
           return okJSON({ error: "The " + rentChk[i][1] + " of $" + f.v + "/SF looks like a YEARLY rate. Rounds are stored per MONTH ($" + (f.v / 12).toFixed(2) + "/SF/mo if it's yearly). Tell Van which it is and confirm again. Nothing was logged." });
         }
       }

@@ -72,5 +72,23 @@ console.log("[7] abstract with no matching deal is skipped safely");
   ok("orphan abstract ignored", out.length === 0);
 }
 
+console.log("[8] same title, NEW date (lease extended) → new task; same-label key dates → one each");
+{
+  const absts = [{ deal_id: "d1", key_dates: [{ label: "Rent escalation", date: plus(20) }, { label: "Rent escalation", date: plus(50) }], expiration_date: plus(40) }];
+  const existing = [{ deal_id: "d1", title: "⏰ Lease expiration approaching", due_date: "2021-03-31", done: true }];
+  const out = computeTasks(deals, absts, existing, base);
+  ok("new expiration date gets a reminder", out.some((t) => t.title === "⏰ Lease expiration approaching" && t.due_date === plus(40)));
+  ok("both same-label key dates planned", out.filter((t) => t.title === "⏰ Rent escalation").length === 2);
+}
+
+console.log("[9] renewal task keyed by title — a floating due date doesn't re-create it");
+{
+  const absts = [{ deal_id: "d1", key_dates: [], expiration_date: plus(9 * 30 - 10) }];
+  const first = computeTasks(deals, absts, [], base).filter((t) => t.title.indexOf("Start renewal") >= 0);
+  const existing = first.map((t) => Object.assign({}, t, { due_date: plus(-3) }));
+  const again = computeTasks(deals, absts, existing, base).filter((t) => t.title.indexOf("Start renewal") >= 0);
+  ok("renewal planned once", first.length === 1 && again.length === 0);
+}
+
 console.log("\n" + (fail ? "✗ " + fail + " failed, " : "✓ ") + pass + " passed");
 process.exit(fail ? 1 : 0);

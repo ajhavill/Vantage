@@ -18,6 +18,9 @@ const HS_PROPS = [
 
 const num = (v) => { const n = Number(v); return (v === null || v === undefined || v === "" || isNaN(n)) ? null : n; };
 const date = (v) => { if (!v) return null; const d = new Date(v); return isNaN(d.getTime()) ? null : d; };
+// HubSpot date props are calendar days (UTC midnight): send plain YYYY-MM-DD so the
+// browser can't shift them into the previous day in a US time zone.
+const day = (v) => { const d = date(v); return d ? d.toISOString().slice(0, 10) : null; };
 const bool = (v) => v === true || v === "true";
 
 exports.handler = async (event) => {
@@ -69,10 +72,10 @@ exports.handler = async (event) => {
     tenant: {
       id: tenant.id, name: tenant.name, industry: tenant.industry, buildingId: tenant.buildingId,
       rsf: tenant.rsf, headcount: tenant.headcount,
-      leaseExpiration: p.lease_expiration_date || null,
-      leaseCommencement: p.lease_commencement_date || null,
+      leaseExpiration: day(p.lease_expiration_date),
+      leaseCommencement: day(p.lease_commencement_date),
       subleaseFlag: tenant.subleaseFlag,
-      fundingRound: tenant.fundingRound, fundingDate: p.funding_last_date || null,
+      fundingRound: tenant.fundingRound, fundingDate: day(p.funding_last_date),
       monthsToExpiration: s.monthsToExpiration, renewalFlag: s.renewalFlag,
       headcountDeltaPct: s.headcountDeltaPct,
       propensity: { score: s.score, chips: s.chips, components: s.components }

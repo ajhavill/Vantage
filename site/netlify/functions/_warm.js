@@ -35,8 +35,10 @@ async function markWarm(org, enr, opts) {
 
   if (opts.pause) {
     // failed program emails too: otherwise a retry from Today would send the
-    // next program email to someone who just answered
-    await sb.rest("bd_queue?org_id=eq." + org + "&enrollment_id=eq." + enr.id + "&status=in.(pending,failed)&source=eq.cadence", {
+    // next program email to someone who just answered. A waiting note on the
+    // news (source signal) is a cold email too and goes the same way. This runs
+    // before the drafts below, so a meeting follow-up queued now is kept.
+    await sb.rest("bd_queue?org_id=eq." + org + "&enrollment_id=eq." + enr.id + "&status=in.(pending,failed)&or=(source.eq.cadence,and(source.eq.signal,touch_type.eq.email))", {
       method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ status: "skipped" })
     });
   }

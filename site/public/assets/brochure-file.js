@@ -93,7 +93,7 @@
         var address = toStr(r.address);
         var name = toStr(r.buildingName);
         var docType = DOC_TYPES.indexOf(r.docType) >= 0 ? r.docType : "brochure";
-        var cat = RI ? RI.matchCatalog(address, name, catalog) : null;
+        var cat = RI ? RI.matchCatalog(address, name, catalog, toStr(r.city)) : null; // city guards out-of-city matches
         return {
           filename: toStr(f.filename) || "file.pdf",
           docType: docType,
@@ -202,27 +202,30 @@
   // the caller passes the existing row so this patch can defer.
   function spacePatch(row, existing) {
     var ex = existing || {};
-    var keepSource = ex.source === "listing-broker";   // broker-confirmed provenance outranks a flyer
+    // Broker-confirmed provenance outranks a flyer: a flyer must not put its
+    // (possibly older) numbers under a listing-broker label. Change nothing.
+    if (ex.source === "listing-broker") return { source: ex.source };
     var patch = {
       building_id: row.building_id,
       building_name: row.building_name,
       suite: row.suite,
-      floor: row.floor,
-      sf: row.sf,
-      space_type: row.space_type,
-      asking_rate: row.asking_rate,
-      rate_period: row.rate_period,
-      rate_basis: row.rate_basis,
-      available_date: row.available_date,
-      source: keepSource ? ex.source : "flyer",
+      source: "flyer",
       source_detail: row.source_detail,
       as_of: row.as_of,
       status: "active",
       raw: row.raw
     };
-    ["listing_broker", "listing_company", "listing_email", "listing_phone"].forEach(function (k) {
-      if (row[k] != null) patch[k] = row[k];           // only fill, never blank an existing contact
+    // only fill, never blank what a richer source already has ("call for pricing")
+    ["floor", "sf", "space_type", "available_date",
+     "listing_broker", "listing_company", "listing_email", "listing_phone"].forEach(function (k) {
+      if (row[k] != null) patch[k] = row[k];
     });
+    // the rate is one unit: a stated rate writes its period + basis with it
+    if (row.asking_rate != null) {
+      patch.asking_rate = row.asking_rate;
+      patch.rate_period = row.rate_period == null ? null : row.rate_period;
+      patch.rate_basis = row.rate_basis == null ? null : row.rate_basis;
+    }
     return patch;
   }
 

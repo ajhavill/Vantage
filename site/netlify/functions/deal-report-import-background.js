@@ -119,7 +119,9 @@ async function extractWithClaude(input) {
     },
     body: JSON.stringify({
       model: "claude-opus-4-8",
-      max_tokens: 16000,                                    // multi-building reports produce a lot of rows
+      // multi-building reports produce a lot of rows, and adaptive thinking spends
+      // from this same budget — leave the JSON plenty of room (fits the 15-min budget)
+      max_tokens: 32000,
       thinking: { type: "adaptive" },
       output_config: { effort: "high" },
       system: SYSTEM,
@@ -132,7 +134,9 @@ async function extractWithClaude(input) {
     err.status = res.status;
     throw err;
   }
+  if (!data || typeof data !== "object") throw new Error("the AI service sent back an unreadable reply — try again");
   if (data.stop_reason === "refusal") throw new Error("The model's safety system declined this request.");
+  if (data.stop_reason === "max_tokens") throw new Error("the report is too large to extract in one pass — split it into smaller files and import each");
   const textBlock = (data.content || []).filter((b) => b.type === "text")[0];
   if (!textBlock || !textBlock.text) throw new Error("No extraction returned.");
   return parseJSONLoose(textBlock.text);
@@ -175,15 +179,19 @@ exports.handler = async (event) => {
 
   // Load the staged job row (service_role bypasses RLS, so verify ownership:
   // the row's org must be the caller's org — same defense-in-depth as deal fns).
-  let job = null, profile = null;
-  try {
-    const r = await sb.rest("deal_report_imports?id=eq." + encodeURIComponent(jobId) + "&select=id,org_id,filename,pdf_b64,src_text,status&limit=1");
-    job = r.data && r.data[0];
-    const p = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
-    profile = p.data && p.data[0];
-  } catch (e) { /* handled below */ }
+  // brokerFromToken already read the caller's profile (org_id) — no second lookup
+  // that could fail transiently and strand the row as 'queued'. One retry on the
+  // job read for the same reason.
+  let job = null;
+  for (let attempt = 0; attempt < 2 && !job; attempt++) {
+    try {
+      const r = await sb.rest("deal_report_imports?id=eq." + encodeURIComponent(jobId) + "&select=id,org_id,filename,pdf_b64,src_text,status&limit=1");
+      job = r.data && r.data[0];
+      if (r.ok) break;   // a clean "no such row" needs no retry
+    } catch (e) { /* retry once, then handled below */ }
+  }
   if (!job) { console.log("report-import: job not found", jobId); return { statusCode: 404, body: "no job" }; }
-  if (!profile || !profile.org_id || profile.org_id !== job.org_id) {
+  if (!user.org_id || user.org_id !== job.org_id) {
     console.log("report-import: job/org mismatch");
     return { statusCode: 403, body: "forbidden" };
   }

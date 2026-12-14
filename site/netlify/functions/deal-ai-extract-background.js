@@ -175,10 +175,12 @@ exports.handler = async (event) => {
   // service_role bypasses RLS, so this check is the only thing standing guard.
   let deal = null;
   try {
-    const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id&limit=1");
+    const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id,org_id&limit=1");
     deal = r.data && r.data[0];
   } catch (e) { /* leave null */ }
-  if (!deal || deal.owner_id !== user.id) { await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
+  // same rule as can_access_deal(): the owner, an org admin of the deal's org, or a platform admin
+  const canAccess = deal && (deal.owner_id === user.id || user.role === "platform_admin" || (user.role === "org_admin" && deal.org_id === user.org_id));
+  if (!canAccess) { await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
   let propOk = false;
   try { const pr = await sb.rest("proposals?id=eq." + proposalId + "&deal_id=eq." + dealId + "&select=id&limit=1"); propOk = !!(pr.ok && pr.data && pr.data[0]); } catch (e) { /* leave false */ }
   if (!propOk) { await logFail("proposal does not belong to this deal", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }

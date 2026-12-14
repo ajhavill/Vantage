@@ -12,11 +12,12 @@
 //
 // Geocoding uses the Google Geocoding API; the drive-time matrix uses the
 // Routes API computeRouteMatrix with DRIVE + TRAFFIC_AWARE_OPTIMAL, which caps
-// at 100 elements (origins x destinations) per request — so origins are batched.
+// at 100 elements (origins x destinations) per request — so requests are batched.
 // Addresses are used transiently for geocoding and are never logged or stored.
 
 const { getStore, connectLambda } = require("@netlify/blobs");
-const { brokerFromToken } = require("./_sb");
+const sb = require("./_sb");
+const { brokerFromToken } = sb;
 const crypto = require("crypto");
 
 const KEY = process.env.GOOGLE_ROUTES_KEY;
@@ -27,14 +28,18 @@ const json = (statusCode, obj) => ({
   body: JSON.stringify(obj)
 });
 
-// Guard the (paid) endpoint: only the Cockpit (broker secret) or a verified
-// Client Viewer (valid package slug + passcode) may call it — never anonymous.
+// Guard the (paid) endpoint: only the Cockpit (broker secret / broker session), a verified
+// Client Viewer (valid package slug + passcode), or a signed-in portal client with an
+// attached package may call it — never anonymous.
 function hashPass(passcode, salt) { return crypto.pbkdf2Sync(String(passcode), salt, 100000, 32, "sha256").toString("hex"); }
 function safeEq(a, b) { const ab = Buffer.from(String(a)), bb = Buffer.from(String(b)); if (ab.length !== bb.length) return false; return crypto.timingSafeEqual(ab, bb); }
 async function authorize(body) {
   if (body.brokerSecret && process.env.BROKER_SECRET && safeEq(body.brokerSecret, process.env.BROKER_SECRET)) return true;
   // a signed-in broker (Supabase session token) is authorized — same gate as the rest of the Cockpit
   if (body.token) { try { const u = await brokerFromToken(body.token); if (u) return true; } catch (e) { /* fall through */ } }
+  // a signed-in portal client (opened their package with their session, no passcode) — allowed
+  // while they hold an active grant that has at least one package attached
+  if (body.token) { try { if (await portalClientMayUse(String(body.token))) return true; } catch (e) { /* fall through */ } }
   if (body.slug && body.passcode && /^[A-Za-z0-9]{6,40}$/.test(String(body.slug))) {
     try {
       const store = getStore("client-packages");
@@ -43,6 +48,32 @@ async function authorize(body) {
     } catch (e) { /* fall through to deny */ }
   }
   return false;
+}
+
+async function portalClientMayUse(token) {
+  if (!sb.configured()) return false;
+  const user = await sb.userFromToken(token);
+  if (!user) return false;
+  const pr = await sb.rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=role&limit=1");
+  const me = (pr.ok && Array.isArray(pr.data) && pr.data[0]) || null;
+  if (!me || me.role !== "client") return false;
+  const g = await sb.rest("client_access?user_id=eq." + encodeURIComponent(user.id) + "&active=eq.true&select=org_id,hs_company_id");
+  const grants = (g.ok && Array.isArray(g.data)) ? g.data : [];
+  for (const gr of grants) {
+    const l = await sb.rest("portal_package_links?org_id=eq." + encodeURIComponent(gr.org_id) +
+      "&hs_company_id=eq." + encodeURIComponent(gr.hs_company_id) + "&select=id&limit=1");
+    if (l.ok && Array.isArray(l.data) && l.data[0]) return true;
+  }
+  return false;
+}
+
+// Run async jobs with at most `limit` in flight (keeps big runs inside the function timeout).
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  async function worker() { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); } }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 exports.handler = async (event) => {
@@ -74,8 +105,7 @@ async function handleGeocode(body) {
   if (!items.length) return json(400, { error: "No addresses to geocode." });
   if (items.length > 250) return json(400, { error: "Too many addresses in one request (max 250)." });
 
-  const points = [];
-  for (const raw of items) points.push(await geocodeOne(String(raw == null ? "" : raw).trim()));
+  const points = await mapLimit(items, 10, (raw) => geocodeOne(String(raw == null ? "" : raw).trim()));
   return json(200, { points });
 }
 
@@ -142,17 +172,25 @@ async function handleMatrix(body) {
   if (!origins.length || !destinations.length) return json(400, { error: "Need both origins and destinations." });
 
   const D = destinations.length;
-  const maxOriginsPerReq = Math.max(1, Math.floor(100 / D)); // 100-element cap for TRAFFIC_AWARE_OPTIMAL
+  // 100-element cap (origins x destinations) for TRAFFIC_AWARE_OPTIMAL: chunk destinations
+  // to at most 100, then origins to fit the rest of the cap.
+  const destPerReq = Math.min(100, D);
+  const maxOriginsPerReq = Math.max(1, Math.floor(100 / destPerReq));
 
   const durations = origins.map(() => new Array(D).fill(null));
   const distances = origins.map(() => new Array(D).fill(null));
 
-  for (let start = 0; start < origins.length; start += maxOriginsPerReq) {
+  const jobs = [];
+  for (let dStart = 0; dStart < D; dStart += destPerReq) {
+    for (let start = 0; start < origins.length; start += maxOriginsPerReq) jobs.push({ start, dStart });
+  }
+  await mapLimit(jobs, 5, async ({ start, dStart }) => {
     const batch = origins.slice(start, start + maxOriginsPerReq);
-    const elements = await routeMatrix(batch, destinations, departureTime);
+    const dBatch = destinations.slice(dStart, dStart + destPerReq);
+    const elements = await routeMatrix(batch, dBatch, departureTime);
     for (const el of elements) {
       const gi = start + (el.originIndex || 0);
-      const j = el.destinationIndex || 0;
+      const j = dStart + (el.destinationIndex || 0);
       if (gi >= origins.length || j >= D) continue;
       const ok = el.duration != null && (!el.status || el.status.code == null);
       if (ok) {
@@ -160,7 +198,7 @@ async function handleMatrix(body) {
         distances[gi][j] = (el.distanceMeters != null) ? el.distanceMeters : null;
       }
     }
-  }
+  });
   return json(200, { durations, distances });
 }
 

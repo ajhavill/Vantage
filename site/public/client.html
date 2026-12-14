@@ -397,7 +397,7 @@
       if(dsc) dsc.innerHTML='<b>What\'s real:</b> every amenity, rating, and walk distance is pulled from live Google Places, and availability comes from current market listings. Your broker will confirm terms before anything is signed.';
     }
     // only show the Commute tab if the broker baked a read-only analysis into this package
-    var hasCommute=!!(PKG.bakedCommute && PKG.bakedCommute.buildings && PKG.bakedCommute.buildings.length);
+    var hasCommute=sharedCommuteBuildings().length>0;
     var cbtn=document.querySelector('#cvNav button[data-v="commute"]'); if(cbtn) cbtn.style.display=hasCommute?'':'none';
     renderLanding(); wireNav();
     track('open');
@@ -530,7 +530,9 @@
         avT+fps+
         (b.read?'<p class="pd-read">'+esc(b.read)+'</p>':'')+'</div>';
     }).join('');
-    var foot='<div class="pd-foot">Amenity scores reflect live Google Places data near each building. Available suites and asking rents are illustrative; we will confirm current terms.</div>';
+    var foot='<div class="pd-foot">Amenity scores reflect live Google Places data near each building. '+(PKG.preset==='survey'
+      ? 'Availability comes from current market listings; we will confirm terms before anything is signed.'
+      : 'Available suites and asking rents are illustrative; we will confirm current terms.')+'</div>';
     document.getElementById('printDoc').innerHTML=cover+blocks+foot;
   }
   function wireNav(){
@@ -553,10 +555,17 @@
     return '<div class="cv-cm-emps"><div class="h">Each teammate’s drive here</div>'+
       b.perEmp.map(function(p){ return '<div class="e"><span class="n">'+esc(p.name||'Team member')+'</span><span class="m" style="color:'+VV.cmColor(p.min)+'">'+(p.min!=null?p.min+'m':'—')+'</span></div>'; }).join('')+'</div>';
   }
+  // The bake can cover more buildings than were shared (the broker's commute set is
+  // separate from the share selection) — only ever show the package's own buildings.
+  function sharedCommuteBuildings(){
+    var bc=PKG.bakedCommute; if(!bc||!bc.buildings) return [];
+    var ids={}; (PKG.buildings||[]).forEach(function(b){ if(b&&b.id!=null) ids[b.id]=1; });
+    return bc.buildings.filter(function(b){ return b&&ids[b.id]; });
+  }
   function renderCommute(){
     var bc=PKG.bakedCommute, res=document.getElementById('cmvRes');
-    if(!bc || !bc.buildings || !bc.buildings.length){ if(res) res.innerHTML='<div class="cv-cm-empty">No commute analysis was included with this package.</div>'; return; }
-    var bs=bc.buildings.slice();
+    var bs=sharedCommuteBuildings();
+    if(!bs.length){ if(res) res.innerHTML='<div class="cv-cm-empty">No commute analysis was included with this package.</div>'; return; }
     var sEl=document.getElementById('cmvSummary');
     if(sEl){
       var best=bs[0], spread=bs.length>1?Math.round((bs[bs.length-1].median||0)-(best.median||0)):0;
@@ -587,7 +596,7 @@
       cmvLayer=L.layerGroup().addTo(cmvMap);
     }
     cmvLayer.clearLayers();
-    var bc=PKG.bakedCommute, byId={}; if(bc&&bc.buildings) bc.buildings.forEach(function(b){ byId[b.id]=b.median; });
+    var byId={}; sharedCommuteBuildings().forEach(function(b){ byId[b.id]=b.median; });
     var pts=[];
     VV.dests().forEach(function(b){
       var m=L.marker([b.lat,b.lng],{icon:VV.buildingIcon('')}).addTo(cmvLayer);

@@ -172,7 +172,7 @@
     var seenB = {}, merged = [];
     buildings.forEach(function (e) {
       var k = e.buildingId || ((MS ? MS.normalizeAddress(e.address || e.name || "").key : String(e.address || e.name).toLowerCase()) + "|" + String(e.city || "").trim().toLowerCase());
-      if (k && seenB[k]) { var f = seenB[k]; f.spaces = f.spaces.concat(e.spaces); f.floorPlanPages = f.floorPlanPages.concat(e.floorPlanPages); ["class", "rba", "yearBuilt", "city", "name"].forEach(function (x) { if (f[x] == null && e[x] != null) f[x] = e[x]; }); return; }
+      if (k && seenB[k]) { var f = seenB[k]; f.spaces = f.spaces.concat(e.spaces); f.floorPlanPages = f.floorPlanPages.concat(e.floorPlanPages); ["address", "class", "rba", "yearBuilt", "city", "name"].forEach(function (x) { if (f[x] == null && e[x] != null) f[x] = e[x]; }); return; }
       if (k) seenB[k] = e; merged.push(e);
     });
     buildings = merged;
@@ -246,7 +246,7 @@
 
   // the fields refreshed when a dedup_key already exists (re-import = update,
   // never duplicate; provenance + freshness move forward with the new report)
-  function spacePatch(row) {
+  function spacePatch(row, existing) {
     // Refresh what the report says; never blank a field the report leaves empty
     // (CoStar "Withheld"), and never re-label a flyer or listing-broker row as a
     // CoStar row (that would drop it from client surveys).
@@ -258,19 +258,25 @@
       sf: row.sf,
       contiguous_sf: row.contiguous_sf,
       space_type: row.space_type,
-      asking_rate: row.asking_rate,
-      rate_period: row.rate_period,
-      rate_basis: row.rate_basis,
       listing_broker: row.listing_broker,
       listing_company: row.listing_company,
       listing_email: row.listing_email,
       listing_phone: row.listing_phone,
       available_date: row.available_date,
       as_of: row.as_of,
-      status: "active",
       raw: row.raw
     };
     Object.keys(out).forEach(function (k) { if (out[k] == null || out[k] === "") delete out[k]; });
+    // The rate is one unit: a new number with the old period (or the old number with
+    // a new period) is off by 12x. A stated rate writes all three; a withheld one none.
+    if (row.asking_rate != null && row.asking_rate !== "") {
+      out.asking_rate = row.asking_rate;
+      out.rate_period = row.rate_period == null ? null : row.rate_period;
+      out.rate_basis = row.rate_basis == null ? null : row.rate_basis;
+    }
+    // Never revive a space the broker closed out (leased / in-lease / withdrawn):
+    // only a row the broker marked stale comes back to active when a report lists it.
+    if (existing && existing.status === "stale") out.status = "active";
     return out;
   }
 

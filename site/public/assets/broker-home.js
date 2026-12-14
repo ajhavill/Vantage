@@ -113,7 +113,8 @@
     // a dead deal's checklist, tasks and lease dates are not on anyone's plate
     var notDead = function (x) { var d = byId[x.deal_id]; return !d || d.stage !== "dead"; };
     tasks = tasks.filter(notDead); steps = steps.filter(notDead); absts = absts.filter(notDead);
-    var pipeComm = active.filter(function (d) { return d.commission_status !== "paid"; }).reduce(function (s, d) { return s + (num(d.commission_amount) || 0); }, 0);
+    // executed-but-unpaid commission is still money coming in
+    var pipeComm = deals.filter(function (d) { return d.stage !== "dead" && d.commission_status !== "paid"; }).reduce(function (s, d) { return s + (num(d.commission_amount) || 0); }, 0);
     var collectedYTD = deals.filter(function (d) { return d.commission_status === "paid" && d.commission_paid_on && String(d.commission_paid_on).slice(0, 4) === String(year); }).reduce(function (s, d) { return s + (num(d.commission_amount) || 0); }, 0);
     var collectedAll = deals.filter(function (d) { return d.commission_status === "paid"; }).reduce(function (s, d) { return s + (num(d.commission_amount) || 0); }, 0);
     var openTasks = tasks.filter(function (t) { return !t.done; });
