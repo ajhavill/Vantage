@@ -11,7 +11,7 @@
 // Gated by the broker's Supabase token. No-op (configured:false) until the
 // shared ANTHROPIC_API_KEY env var is set in Netlify.
 
-const { configured, userFromToken } = require("./_sb");
+const { configured, brokerFromToken } = require("./_sb");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 
@@ -50,7 +50,7 @@ exports.handler = async (event) => {
 
   const token = String(body.token || "");
   if (!token) return json(401, { error: "Not signed in." });
-  const user = await userFromToken(token);
+  const user = await brokerFromToken(token);
   if (!user) return json(401, { error: "Your session has expired — please sign in again." });
 
   const apiKey = process.env.ANTHROPIC_API_KEY;

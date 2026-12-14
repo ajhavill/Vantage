@@ -132,8 +132,9 @@ exports.handler = async (event) => {
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
   const dealId = String(body.dealId || ""), proposalId = String(body.proposalId || "");
+  if (!sb.isUuid(dealId) || !sb.isUuid(proposalId)) return { statusCode: 400, body: "missing fields" };
 
-  const user = await sb.userFromToken(body.token);   // broker must be signed in
+  const user = await sb.brokerFromToken(body.token);   // broker must be signed in
   if (!user) { await logFail("unauthorized — broker token rejected", { dealId: dealId }); return { statusCode: 401, body: "unauthorized" }; }
   if (!process.env.ANTHROPIC_API_KEY) { await failRound(dealId, proposalId, user.id, "ANTHROPIC_API_KEY is not set on the site"); return { statusCode: 500, body: "no key" }; }
 
@@ -143,8 +144,13 @@ exports.handler = async (event) => {
     const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id,client_name&limit=1");
     deal = r.data && r.data[0];
   } catch (e) { /* leave null */ }
-  if (!deal) { await failRound(dealId, proposalId, user.id, "deal " + dealId + " not found"); return { statusCode: 403, body: "forbidden" }; }
-  if (deal.owner_id !== user.id) { await failRound(dealId, proposalId, user.id, "this deal belongs to another broker"); return { statusCode: 403, body: "forbidden" }; }
+  // Nothing is written until ownership is proven: a failure note must never land
+  // in someone else's proposal.
+  if (!deal || deal.owner_id !== user.id) { await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
+  // and the proposal must be one of this deal's
+  let propOk = false;
+  try { const pr = await sb.rest("proposals?id=eq." + proposalId + "&deal_id=eq." + dealId + "&select=id&limit=1"); propOk = !!(pr.ok && pr.data && pr.data[0]); } catch (e) { /* leave false */ }
+  if (!propOk) { await logFail("proposal does not belong to this deal", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
 
   const system =
     "You are a data-extraction assistant for a commercial real estate proposal. The broker dictated deal points; your ONLY " +

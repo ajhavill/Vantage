@@ -154,11 +154,12 @@ exports.handler = async (event) => {
   const dealId = String(body.dealId || ""), proposalId = String(body.proposalId || "");
   const storagePath = String(body.storagePath || ""), pastedText = String(body.text || "").trim();
 
-  const user = await sb.userFromToken(body.token);   // broker must be signed in
+  const user = await sb.brokerFromToken(body.token);   // broker must be signed in
   if (!user) { await logFail("unauthorized — broker token rejected", { dealId: dealId }); return { statusCode: 401, body: "unauthorized" }; }
   if (!process.env.ANTHROPIC_API_KEY) { await failRound(dealId, proposalId, user.id, "ANTHROPIC_API_KEY is not set on the site"); return { statusCode: 500, body: "no key" }; }
 
-  if (!dealId || !proposalId) return { statusCode: 400, body: "missing fields" };
+  if (!sb.isUuid(dealId) || !sb.isUuid(proposalId)) return { statusCode: 400, body: "missing fields" };
+  if (storagePath && !sb.safePath(storagePath)) return { statusCode: 400, body: "bad path" };
   if (!storagePath && !pastedText) { await failRound(dealId, proposalId, user.id, "nothing to read — no file and no text"); return { statusCode: 400, body: "missing source" }; }
   // Guard against a near-empty paste burning an Opus call on nothing.
   if (!storagePath && pastedText.length < 40) { await failRound(dealId, proposalId, user.id, "the pasted text was too short to read"); return { statusCode: 400, body: "text too short" }; }
@@ -171,8 +172,13 @@ exports.handler = async (event) => {
     const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id&limit=1");
     deal = r.data && r.data[0];
   } catch (e) { /* leave null */ }
-  if (!deal) { await failRound(dealId, proposalId, user.id, "deal " + dealId + " not found"); return { statusCode: 403, body: "forbidden" }; }
-  if (deal.owner_id !== user.id) { await failRound(dealId, proposalId, user.id, "this deal belongs to another broker"); return { statusCode: 403, body: "forbidden" }; }
+  // Nothing is written until ownership is proven: a failure note must never land
+  // in someone else's proposal.
+  if (!deal || deal.owner_id !== user.id) { await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
+  // and the proposal must be one of this deal's
+  let propOk = false;
+  try { const pr = await sb.rest("proposals?id=eq." + proposalId + "&deal_id=eq." + dealId + "&select=id&limit=1"); propOk = !!(pr.ok && pr.data && pr.data[0]); } catch (e) { /* leave false */ }
+  if (!propOk) { await logFail("proposal does not belong to this deal", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
 
   // PDF wins when both are present — the real document keeps layout that a
   // browser-flattened .docx loses.

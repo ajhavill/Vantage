@@ -100,12 +100,13 @@ exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  const user = await sb.userFromToken(body.token);
+  const user = await sb.brokerFromToken(body.token);
   if (!user) { console.log("ai-abstract: unauthorized"); return { statusCode: 401, body: "unauthorized" }; }
   if (!process.env.ANTHROPIC_API_KEY) { console.log("ai-abstract: ANTHROPIC_API_KEY not set"); return { statusCode: 500, body: "no key" }; }
 
   const dealId = String(body.dealId || ""), storagePath = String(body.storagePath || "");
-  if (!dealId || !storagePath) return { statusCode: 400, body: "missing fields" };
+  if (!sb.isUuid(dealId) || !storagePath) return { statusCode: 400, body: "missing fields" };
+  if (!sb.safePath(storagePath)) return { statusCode: 400, body: "bad path" };
   if (storagePath.split("/")[0] !== dealId) { console.log("ai-abstract: path/deal mismatch"); return { statusCode: 400, body: "bad path" }; }
 
   let deal = null;

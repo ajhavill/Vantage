@@ -45,11 +45,12 @@ create table if not exists public.profiles (
 --   - migrate the old two-tier role check ('broker','admin') to the 3-tier set,
 --     promoting any existing 'admin' to 'platform_admin' (that's you, for now)
 alter table public.profiles add column if not exists org_id uuid references public.orgs(id);
-update public.profiles set org_id = '00000000-0000-0000-0000-000000000001' where org_id is null;
+-- never a client: an invited client has no org on purpose (client-portal.sql)
+update public.profiles set org_id = '00000000-0000-0000-0000-000000000001' where org_id is null and role <> 'client';
 update public.profiles set role = 'platform_admin' where role = 'admin';
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
-  check (role in ('broker','org_admin','platform_admin'));
+  check (role in ('broker','org_admin','platform_admin','client'));   -- 'client' kept so a re-run never undoes client-portal.sql
 create index if not exists profiles_org_idx on public.profiles(org_id);
 
 -- 2) Client packages — a scoped, co-branded shortlist owned by a broker
@@ -109,14 +110,22 @@ create index if not exists reports_org_idx   on public.saved_reports(org_id);
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  insert into public.profiles (id, org_id, email, full_name)
-  values (
-    new.id,
-    coalesce((new.raw_user_meta_data->>'org_id')::uuid, '00000000-0000-0000-0000-000000000001'),
-    new.email,
-    coalesce(new.raw_user_meta_data->>'full_name', new.email)
-  )
-  on conflict (id) do nothing;
+  -- Same body as client-portal.sql, so re-running this file never turns the
+  -- invited-client path back into "every new login is a broker".
+  if (new.raw_user_meta_data->>'vantage_role') = 'client' then
+    insert into public.profiles (id, org_id, email, full_name, role)
+    values (new.id, null, new.email, coalesce(new.raw_user_meta_data->>'full_name', new.email), 'client')
+    on conflict (id) do nothing;
+  else
+    insert into public.profiles (id, org_id, email, full_name)
+    values (
+      new.id,
+      coalesce((new.raw_user_meta_data->>'org_id')::uuid, '00000000-0000-0000-0000-000000000001'),
+      new.email,
+      coalesce(new.raw_user_meta_data->>'full_name', new.email)
+    )
+    on conflict (id) do nothing;
+  end if;
   return new;
 end; $$;
 drop trigger if exists on_auth_user_created on auth.users;

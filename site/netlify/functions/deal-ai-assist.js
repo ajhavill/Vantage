@@ -148,7 +148,7 @@ exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  const user = await sb.userFromToken(body.token);
+  const user = await sb.brokerFromToken(body.token);
   if (!user) return { statusCode: 401, body: "unauthorized" };
   if (!process.env.ANTHROPIC_API_KEY) return { statusCode: 200, body: JSON.stringify({ error: "AI isn't configured yet (missing API key)." }) };
 

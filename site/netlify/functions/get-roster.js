@@ -5,7 +5,7 @@
 // stays light — roster files can be megabytes. Scoped to the broker's user id,
 // so a broker can only pull rosters from prospects they own.
 
-const { configured, rest, userFromToken } = require("./_sb");
+const { configured, rest, brokerFromToken } = require("./_sb");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 
@@ -18,7 +18,7 @@ exports.handler = async (event) => {
 
   const token = String(body.token || "");
   if (!token) return json(401, { error: "Not signed in." });
-  const user = await userFromToken(token);
+  const user = await brokerFromToken(token);
   if (!user) return json(401, { error: "Your session has expired — please sign in again." });
 
   const slug = String(body.slug || "");

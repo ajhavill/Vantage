@@ -36,4 +36,30 @@ async function userFromToken(token) {
   return (u && u.id) ? u : null;
 }
 
-module.exports = { configured: configured, rest: rest, userFromToken: userFromToken };
+// Broker-only endpoints use this instead of userFromToken. A valid login is not
+// enough: invited clients have logins too (role 'client', no org), and they must
+// never reach the CRM, send mail from the firm's address or spend API credits.
+// Returns the user with .org_id and .role, or null.
+async function brokerFromToken(token) {
+  const user = await userFromToken(token);
+  if (!user) return null;
+  const pr = await rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=org_id,role,active&limit=1");
+  const p = pr.ok && Array.isArray(pr.data) && pr.data[0];
+  if (!p || p.role === "client" || !p.org_id || p.active === false) return null;
+  user.org_id = p.org_id; user.role = p.role;
+  return user;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUuid(v) { return UUID_RE.test(String(v || "")); }
+// A storage path a caller supplied: no empty, "." or ".." segments, so it can
+// never climb out of the folder it claims to be in.
+function safePath(p) {
+  const parts = String(p || "").split("/");
+  return parts.length > 1 && parts.every((s) => s && s !== "." && s !== ".." && !/[\\\x00-\x1f]/.test(s));
+}
+// The site's own address, for links in emails. Never taken from request headers,
+// which an outside caller controls.
+function siteUrl() { return String(process.env.URL || process.env.DEPLOY_PRIME_URL || "").replace(/\/+$/, ""); }
+
+module.exports = { configured: configured, rest: rest, userFromToken: userFromToken, brokerFromToken: brokerFromToken, isUuid: isUuid, safePath: safePath, siteUrl: siteUrl };

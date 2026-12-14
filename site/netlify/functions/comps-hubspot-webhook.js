@@ -71,6 +71,15 @@ async function upsertComp(orgId, comp) {
   const found = await rest(sel);
   const existing = found.ok && Array.isArray(found.data) && found.data[0];
   if (existing) {
+    // HubSpot owns the deal facts; the broker owns what they added in Vantage.
+    // Never send the hide-from-clients flags, building link or blanks over them.
+    const upd = {};
+    Object.keys(comp).forEach((k) => {
+      if (["redaction", "parking", "options", "building_id", "building_name"].indexOf(k) >= 0) return;
+      if (comp[k] === null || comp[k] === undefined || comp[k] === "") return;
+      upd[k] = comp[k];
+    });
+    comp = upd;
     const up = await rest("comps?id=eq." + encodeURIComponent(existing.id) + "&org_id=eq." + encodeURIComponent(orgId), {
       method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" }, body: JSON.stringify(comp)
     });
@@ -93,6 +102,8 @@ exports.handler = async (event) => {
   // --- signature ---
   const secret = process.env.HUBSPOT_APP_CLIENT_SECRET;
   let secure = false;
+  // No secret configured means we cannot tell HubSpot from anyone else: refuse.
+  if (!secret) return json(401, { error: "Webhook signing secret is not configured (HUBSPOT_APP_CLIENT_SECRET)." });
   if (secret) {
     const sig = header(event, "X-HubSpot-Signature-v3");
     const ts = header(event, "X-HubSpot-Request-Timestamp");

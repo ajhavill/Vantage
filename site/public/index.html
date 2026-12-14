@@ -3257,7 +3257,7 @@
     function v(x){ if(x===null||x===undefined||x===''||(Array.isArray(x)&&!x.length)) return '<span class="qa-dim">—</span>'; return cmEsc(Array.isArray(x)?x.join(', '):String(x)); }
     function row(l,val){ return '<div class="qa-row"><span class="qa-l">'+l+'</span><span class="qa-v">'+val+'</span></div>'; }
     function sec(t){ return '<div class="qa-sec">'+t+'</div>'; }
-    var amen=IQ_AMEN.map(function(a){ var x=(r.amenities&&r.amenities[a[0]]); return a[1]+': '+(x==null?'—':(IQ_RATING[x]||x)); }).join(' &nbsp;·&nbsp; ');
+    var amen=IQ_AMEN.map(function(a){ var x=(r.amenities&&r.amenities[a[0]]); return a[1]+': '+(x==null?'—':cmEsc(String(IQ_RATING[x]||x))); }).join(' &nbsp;·&nbsp; ');
     return sec('Company')+
       row('Company',v(r.company))+row('Industry',v(r.industry))+
       row('Contact name',v(r.contactName))+row('Contact email',v(r.contactEmail))+

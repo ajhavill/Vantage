@@ -1950,7 +1950,7 @@
   function clipHtml(c) {
     var srcLabel = { manual: "you", van: "Van", signal: "watcher", upload: "file" }[c.source] || c.source;
     var title = c.title || (c.url ? c.url : "Note");
-    var t = c.url ? '<a href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(title) + "</a>" : esc(title);
+    var t = (c.url && /^https?:\/\//i.test(c.url)) ? '<a href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(title) + "</a>" : esc(title);
     var acts = "";
     if (c.status === "killed") {
       acts = '<button class="bdc-btn" onclick="__bdClipStatus(\'' + c.id + "','new')\">Restore</button>";
