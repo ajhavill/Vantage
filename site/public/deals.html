@@ -827,7 +827,7 @@ window.DF = (function(){
     for(var m=1;m<=T;m++){
       var yr=Math.floor((m-1)/12);                 // 0-based lease year
       var monthly=base*Math.pow(1+e,yr);           // escalated monthly base, this year
-      if(m>free) totalBase+=monthly;               // free rent abates base for first `free` months
+      totalBase+=monthly*Math.min(1,Math.max(0,m-free));   // free rent abates base; 2.5 months free = half of month 3
     }
     var years=T/12;
     var costPerSF = totalBase + opex*T - ti;       // opex flat all months; TI credited once
@@ -992,10 +992,12 @@ window.DF = (function(){
     try{ agg=await loadAgg(); }catch(e){ el.innerHTML='<div class="loading">Could not load deals: '+esc(e.message)+'</div>'; return; }
     var live=deals.filter(function(d){return d.stage!=='dead';});
     var dead=deals.filter(function(d){return d.stage==='dead';});
-    var pipeComm=live.reduce(function(s,d){return s+(num(d.commission_amount)||0);},0);
+    // same rule as Home: executed deals are closed, and a paid commission is no longer pipeline
+    var active=deals.filter(function(d){return d.stage!=='dead'&&d.stage!=='executed';});
+    var pipeComm=active.filter(function(d){return d.commission_status!=='paid';}).reduce(function(s,d){return s+(num(d.commission_amount)||0);},0);
     var paidComm=deals.filter(function(d){return d.commission_status==='paid';}).reduce(function(s,d){return s+(num(d.commission_amount)||0);},0);
     var head='<div class="tstats">'
-      +'<div class="tstat"><div class="k">Active deals</div><div class="v">'+live.length+'</div></div>'
+      +'<div class="tstat"><div class="k">Active deals</div><div class="v">'+active.length+'</div></div>'
       +'<div class="tstat"><div class="k">Pipeline commission</div><div class="v">'+money(pipeComm)+'</div></div>'
       +'<div class="tstat"><div class="k">Commission collected</div><div class="v">'+money(paidComm)+'</div></div>'
       +'</div>';
@@ -1036,17 +1038,22 @@ window.DF = (function(){
     var props=[], proposals=[], rounds=[], steps=[];
     try{ props=await q(sb.from('deal_properties').select('id,deal_id,name,sort_order').in('deal_id',ids)); }catch(e){}
     try{ proposals=await q(sb.from('proposals').select('id,deal_id,property_id,created_at').in('deal_id',ids)); }catch(e){}
-    try{ rounds=await q(sb.from('proposal_rounds').select('deal_id,round_no,status,base_rent_psf,size_sf,term_months').eq('status','final').in('deal_id',ids)); }catch(e){}
+    try{ rounds=await q(sb.from('proposal_rounds').select('deal_id,proposal_id,round_no,status,base_rent_psf,size_sf,term_months,created_at').eq('status','final').in('deal_id',ids)); }catch(e){}
     try{ steps=await q(sb.from('deal_steps').select('deal_id,status').in('deal_id',ids)); }catch(e){}
     var propName={}; props.forEach(function(p){ propName[p.id]=p.name; });
     var propsByDeal={}; props.forEach(function(p){ (propsByDeal[p.deal_id]=propsByDeal[p.deal_id]||[]).push(p); });
     var proposalsByDeal={}; proposals.forEach(function(pr){ (proposalsByDeal[pr.deal_id]=proposalsByDeal[pr.deal_id]||[]).push(pr); });
-    var bestRound={}; rounds.forEach(function(r){ var b=bestRound[r.deal_id]; if(!b||r.round_no>b.round_no) bestRound[r.deal_id]=r; });
+    // round_no restarts per proposal, so "latest" is by when the final round was saved
+    var bestRound={}; rounds.forEach(function(r){ var b=bestRound[r.deal_id]; if(!b||String(r.created_at||'')>String(b.created_at||'')) bestRound[r.deal_id]=r; });
+    var proposalById={}; proposals.forEach(function(pr){ proposalById[pr.id]=pr; });
     var stepAgg={}; steps.forEach(function(s){ var a=stepAgg[s.deal_id]=stepAgg[s.deal_id]||{done:0,na:0,total:0}; a.total++; if(s.status==='done') a.done++; else if(s.status==='na') a.na++; });
     deals.forEach(function(d){
       var a=agg[d.id]; var bldg=null;
+      // name the building the shown rent belongs to
+      var br=bestRound[d.id], brp=br&&proposalById[br.proposal_id];
+      if(brp&&brp.property_id&&propName[brp.property_id]) bldg=propName[brp.property_id];
       var prs=(proposalsByDeal[d.id]||[]).slice().sort(function(x,y){return (x.created_at||'').localeCompare(y.created_at||'');});
-      for(var i=0;i<prs.length;i++){ if(prs[i].property_id&&propName[prs[i].property_id]){ bldg=propName[prs[i].property_id]; break; } }
+      for(var i=0;!bldg&&i<prs.length;i++){ if(prs[i].property_id&&propName[prs[i].property_id]){ bldg=propName[prs[i].property_id]; } }
       if(!bldg){ var dp=(propsByDeal[d.id]||[]).slice().sort(function(x,y){return (x.sort_order||0)-(y.sort_order||0);}); if(dp.length) bldg=dp[0].name; }
       a.building=bldg; a.round=bestRound[d.id]||null;
       var sa=stepAgg[d.id]||{done:0,na:0,total:0}; a.stepsDone=sa.done; a.stepsNa=sa.na; a.stepsTotal=sa.total;
@@ -1335,8 +1342,11 @@ window.DF = (function(){
     var year=new Date().getFullYear();
     var dealById={}; deals.forEach(function(d){ dealById[d.id]=d; });
     var active=deals.filter(function(d){ return d.stage!=='dead' && d.stage!=='executed'; });
-    var pipeComm=active.reduce(function(s,d){ return s+(num(d.commission_amount)||0); },0);
-    var collectedYTD=deals.filter(function(d){ return d.commission_status==='paid' && d.commission_paid_on && (new Date(d.commission_paid_on)).getFullYear()===year; }).reduce(function(s,d){ return s+(num(d.commission_amount)||0); },0);
+    // a dead deal's checklist, tasks and lease dates are not on anyone's plate
+    var notDead=function(x){ var d=dealById[x.deal_id]; return !d || d.stage!=='dead'; };
+    tasks=tasks.filter(notDead); steps=steps.filter(notDead); absts=absts.filter(notDead);
+    var pipeComm=active.filter(function(d){ return d.commission_status!=='paid'; }).reduce(function(s,d){ return s+(num(d.commission_amount)||0); },0);
+    var collectedYTD=deals.filter(function(d){ return d.commission_status==='paid' && d.commission_paid_on && String(d.commission_paid_on).slice(0,4)===String(year); }).reduce(function(s,d){ return s+(num(d.commission_amount)||0); },0);
     var collectedAll=deals.filter(function(d){ return d.commission_status==='paid'; }).reduce(function(s,d){ return s+(num(d.commission_amount)||0); },0);
     var openTasks=tasks.filter(function(t){ return !t.done; });
     var overdue=0;
@@ -1352,7 +1362,8 @@ window.DF = (function(){
       if(a.expiration_date) feed.push({date:a.expiration_date, kind:'critical', label:'Lease expiration', dealId:a.deal_id});
     });
     feed.sort(function(x,y){ return x.date<y.date?-1:(x.date>y.date?1:0); });
-    var feedItems=feed.filter(function(f){ var du=daysUntil(f.date); return du!=null && du<=60; }).slice(0,14);
+    // a lease date that has passed is history, not a to-do (two weeks of grace)
+    var feedItems=feed.filter(function(f){ var du=daysUntil(f.date); return du!=null && du<=60 && (f.kind!=='critical' || du>=-14); }).slice(0,14);
 
     var recs=buildRecs(active, steps, tasks, absts, dealById);
 
@@ -1494,8 +1505,12 @@ window.DF = (function(){
     if(key==='touring') initTourMap();
   }
 
+  // Each open gets a number; a slower earlier open that finishes after a later
+  // one must not paint its deal over the one now on screen.
+  var _openSeq=0;
   async function openDeal(id){
     var d=deals.filter(function(x){return x.id===id;})[0]; if(!d) return;
+    var mySeq=++_openSeq;
     _delArm=null; if(_delTimer){ clearTimeout(_delTimer); _delTimer=null; }   // reset any armed bulk-delete
     armDisarm();                                                              // reset any armed item-delete
     _navTo('deal='+encodeURIComponent(id));
@@ -1520,25 +1535,26 @@ window.DF = (function(){
       var steps=[]; try{ steps=await q(sb.from('deal_steps').select('*').eq('deal_id',id).order('sort_order')); }catch(e){}
       var tasks=[]; try{ tasks=await q(sb.from('deal_tasks').select('*').eq('deal_id',id).order('due_date',{ascending:true,nullsFirst:false})); }catch(e){}
       // saved tour (persisted optimizer result) — renders itinerary + map with ZERO Google calls
-      _savedTour=null; try{ var stv=await q(sb.from('deal_tours').select('*').eq('deal_id',id).limit(1)); _savedTour=(stv&&stv[0])||null; }catch(e){}
+      var savedTour=null; try{ var stv=await q(sb.from('deal_tours').select('*').eq('deal_id',id).limit(1)); savedTour=(stv&&stv[0])||null; }catch(e){}
       // client surveys generated from this deal (ledger of share links)
-      _dealSurveys=[]; try{ _dealSurveys=await q(sb.from('deal_surveys').select('*').eq('deal_id',id).order('created_at',{ascending:false})); }catch(e){}
+      var dealSurveys=[]; try{ dealSurveys=await q(sb.from('deal_surveys').select('*').eq('deal_id',id).order('created_at',{ascending:false})); }catch(e){}
       // filed media (brochures + floor plans) for this deal's buildings — clickable chips on the report cards.
       // Off-catalog buildings (no vantage-data.json match — most non-Santa-Monica
       // deals) file media under the synthetic key 'prop_<deal_property_id>'.
-      _dealProps=props||[];
-      _dealMedia={};
+      var dealMedia={};
       try{
         var mIds=(props||[]).map(propMediaKey).filter(Boolean);
         if(mIds.length){
           var mrows=await q(sb.from('building_media').select('id,building_id,kind,url,title,storage_path').in('building_id',mIds).order('sort_order'));
-          (mrows||[]).forEach(function(m){ if(m.url&&(m.kind==='brochure'||m.kind==='floorplan')){ (_dealMedia[m.building_id]=_dealMedia[m.building_id]||[]).push(m); } });
+          (mrows||[]).forEach(function(m){ if(m.url&&(m.kind==='brochure'||m.kind==='floorplan')){ (dealMedia[m.building_id]=dealMedia[m.building_id]||[]).push(m); } });
         }
       }catch(e){}
+      if(mySeq!==_openSeq) return;   // another deal was opened while this one loaded
+      _savedTour=savedTour; _dealSurveys=dealSurveys; _dealProps=props||[]; _dealMedia=dealMedia;
       try{ syncDealModel(id, proposals, rounds, abstracts[0]||null); }catch(e){}
       renderDeal(d,props,proposals,rounds,docs,tours,abstracts[0]||null,events,steps,tasks);
       if(_savedTour && _activeTab==='touring') initTourMap();
-    }catch(e){ v.innerHTML='<div class="loading">Could not load deal: '+esc(e.message)+'</div>'; }
+    }catch(e){ if(mySeq===_openSeq) v.innerHTML='<div class="loading">Could not load deal: '+esc(e.message)+'</div>'; }
   }
 
   function ago(iso){ if(!iso) return ''; var s=Math.floor((Date.now()-new Date(iso).getTime())/1000); if(s<60) return 'just now'; if(s<3600) return Math.floor(s/60)+'m ago'; if(s<86400) return Math.floor(s/3600)+'h ago'; return Math.floor(s/86400)+'d ago'; }
@@ -1749,11 +1765,12 @@ window.DF = (function(){
         + '<button class="miniadd" onclick="DF.clientLinkCompany(\''+d.id+'\')">🔗 Link to a client company</button></div>';
       return;
     }
-    var hsId=d.hs_company_id, name=d.client_name||'this client';
+    var hsId=d.hs_company_id, name=d.client_name||'this client', seq=_openSeq;
     var pkgs=[], portal=[], comps=[];
     try{ pkgs=await q(sb.from('portal_package_links').select('slug,label,created_at').eq('hs_company_id',hsId).order('created_at',{ascending:false})); }catch(e){}
     try{ portal=await q(sb.from('client_access').select('id,active').eq('hs_company_id',hsId)); }catch(e){}
     if(d.client_name){ try{ comps=await q(sb.from('comps').select('building_name,address,rsf,execution_date,net_effective_rent_psf').ilike('tenant',d.client_name).order('execution_date',{ascending:false}).limit(8)); }catch(e){} }
+    if(seq!==_openSeq) return;   // a different deal is on screen now
     renderClientPanel(d, {pkgs:pkgs||[], portal:portal||[], comps:comps||[]});
   }
 
@@ -1797,14 +1814,20 @@ window.DF = (function(){
      even before a company is linked. */
   async function fillQuestionnaireSection(d){
     var box=$('qnrBody'); if(!box) return;
-    var intakes=[];
+    var intakes=[], seq=_openSeq;
     try{
       var cols='slug,company_name,status,responses,created_at,completed_at';
-      if(d.hs_company_id) intakes=await q(sb.from('intakes').select(cols).eq('hs_company_id',d.hs_company_id).order('created_at',{ascending:false}));
-      else if(d.client_name) intakes=await q(sb.from('intakes').select(cols).eq('company_name',d.client_name).order('created_at',{ascending:false}));
+      // by company link AND by name: a questionnaire sent before the deal was linked
+      // to its company carries only the name
+      var byHs=[], byName=[];
+      if(d.hs_company_id) byHs=await q(sb.from('intakes').select(cols).eq('hs_company_id',d.hs_company_id));
+      if(d.client_name) byName=await q(sb.from('intakes').select(cols).eq('company_name',d.client_name));
+      var seen={}; intakes=(byHs||[]).concat(byName||[]).filter(function(it){ if(seen[it.slug]) return false; seen[it.slug]=1; return true; })
+        .sort(function(a,b){ return String(b.created_at||'').localeCompare(String(a.created_at||'')); });
     }catch(e){}
     // load the building catalog if there's a completed questionnaire to match against
     if((intakes||[]).some(function(it){ return it.status==='completed'; })){ try{ await loadPortalBuildings(); }catch(e){} }
+    if(seq!==_openSeq) return;   // a different deal is on screen now
     renderQuestionnaireSection(d, intakes||[]);
   }
   function renderQuestionnaireSection(d, intakes){
@@ -2079,12 +2102,18 @@ window.DF = (function(){
     var cb=$('checklistBody'); if(cb) cb.innerHTML=checklistSection(d,steps);
     var sw=$('snapWrap'); if(sw) sw.innerHTML=snapshotSection(d,steps);
   }
+  var _seeding={};
   async function seedSteps(dealId){
+    if(_seeding[dealId]) return;   // a second click while the first is saving
+    _seeding[dealId]=true;
     try{
+      var have=await q(sb.from('deal_steps').select('id').eq('deal_id',dealId).limit(1));
+      if(have&&have.length){ reloadSteps(dealId); return; }   // already set up
       var rows=STEP_TEMPLATE.map(function(t,i){ return {deal_id:dealId, phase:t[0], label:t[1], sort_order:i}; });
       await q(sb.from('deal_steps').insert(rows));
       reloadSteps(dealId);
     }catch(e){ alert('Could not set up the checklist.\nMake sure the deal-detail SQL has been run in Supabase.\n\n'+(e.message||e)); }
+    finally{ _seeding[dealId]=false; }
   }
   async function cycleStep(id, dealId, cur){
     var next=STEP_NEXT[cur]||'active';
@@ -2121,6 +2150,17 @@ window.DF = (function(){
       + fld('Notes','<textarea id="c_notes" placeholder="e.g. 4% of aggregate rent; split 50/50 with listing side; invoiced on execution">'+esc(d.commission_notes||'')+'</textarea>')
       + '<div class="formerr" id="f_err"></div>'
       + '<div class="srow"><button class="btn" onclick="DF.close()">Cancel</button><button class="btn pri" id="f_save">Save</button></div>');
+    // If the amount on file is just value × %, keep it following value and %:
+    // otherwise changing 4% to 5% saved the old 4% amount again.
+    var autoAmt=(d.commission_amount!=null && num(d.deal_value)!=null && num(d.commission_pct)!=null
+      && Math.round(num(d.deal_value)*num(d.commission_pct)/100)===Math.round(num(d.commission_amount)));
+    function follow(){
+      if(!autoAmt) return;
+      var val=num($('c_val').value), pct=num($('c_pct').value);
+      $('c_amt').value=(val!=null&&pct!=null)?Math.round(val*pct/100):'';
+    }
+    $('c_val').addEventListener('input',follow); $('c_pct').addEventListener('input',follow);
+    $('c_amt').addEventListener('input',function(){ autoAmt=false; });   // typed by hand: leave it alone
     $('f_save').addEventListener('click',async function(){
       this.disabled=true; this.textContent='Saving…';
       var val=num($('c_val').value), pct=num($('c_pct').value), amt=num($('c_amt').value);
@@ -3548,7 +3588,7 @@ window.DF = (function(){
     }).join('');
     openSheet('<h3>Request for Proposal</h3><div class="ssub">Review and edit, then send to each building\'s listing broker — or copy/download to send yourself.</div>'
       + '<textarea id="rfp_text" class="te-ta" style="min-height:260px">'+esc(text)+'</textarea>'
-      + '<div class="srow" style="justify-content:space-between;align-items:center"><div style="display:flex;gap:10px"><button class="btn" onclick="DF.copyRfp()">Copy</button><button class="btn" onclick="DF.downloadRfp(\''+esc(subject)+'\')">Download</button></div>'
+      + '<div class="srow" style="justify-content:space-between;align-items:center"><div style="display:flex;gap:10px"><button class="btn" onclick="DF.copyRfp()">Copy</button><button class="btn" onclick="DF.downloadRfp()">Download</button></div>'
       + '<button class="btn" onclick="DF.close()">Done</button></div>'
       + (rows?'<div style="margin-top:14px"><div style="font:600 11.5px Hanken Grotesk;letter-spacing:.02em;color:var(--ink-soft,#40566b);margin-bottom:2px">SEND TO LISTING BROKERS</div>'+rows+'</div>':''));
     _rfpSubject=subject; _rfpDealId=dealId;
@@ -3556,6 +3596,7 @@ window.DF = (function(){
   var _rfpSubject='RFP', _rfpDealId=null;
   function copyRfp(){ var t=$('rfp_text'); if(t){ t.select(); try{ document.execCommand('copy'); if(typeof aiToast==='function') aiToast('RFP copied.'); }catch(e){} } }
   function downloadRfp(subject){
+    subject=subject||_rfpSubject;   // not passed through the onclick: a name like O'Brien broke the button
     var t=$('rfp_text'); var text=t?t.value:'';
     var html='<!doctype html><html><head><meta charset="utf-8"><title>'+esc(subject||'RFP')+'</title></head><body style="font:13px/1.6 Georgia,serif">'
       + (window.marked?window.marked.parse(text):'<pre style="white-space:pre-wrap">'+esc(text)+'</pre>')+'</body></html>';
@@ -4028,11 +4069,17 @@ window.DF = (function(){
   function numTrim(n){ if(n==null||n==='') return ''; var x=Number(n); if(!isFinite(x)) return String(n); return String(+x.toFixed(2)); }
   // "123 Ocean Ave, Santa Monica, CA 90401" -> {street, city, state_zip}
   function parseAddr(a){
-    var out={street:'', city:'', state_zip:''};
+    // "1733 Ocean Ave, Suite 300, Santa Monica, CA 90401" and the comma-light
+    // variants: find STATE ZIP first, the city just before it, and send any
+    // Suite/Ste/# part to the suite rather than the city.
+    var out={street:'', city:'', state_zip:'', suite:''};
     var parts=String(a||'').split(',').map(function(x){ return x.trim(); }).filter(Boolean);
+    parts=parts.filter(function(p){ if(/^(suite|ste\.?|#|unit|floor)\s*\S+/i.test(p)){ out.suite=p.replace(/^(suite|ste\.?|#|unit)\s*/i,''); return false; } return true; });
     if(parts.length>=1) out.street=parts[0];
-    if(parts.length>=2) out.city=parts[1];
-    if(parts.length>=3) out.state_zip=parts.slice(2).join(', ');
+    var rest=parts.slice(1).join(', ');
+    var m=rest.match(/^(.*?)[,\s]+([A-Z]{2})[,\s]*(\d{5}(?:-\d{4})?)?\s*$/);
+    if(m){ out.city=m[1].replace(/,\s*$/,'').trim(); out.state_zip=m[2]+(m[3]?' '+m[3]:''); }
+    else if(parts.length>=2){ out.city=parts[1]; out.state_zip=parts.slice(2).join(', '); }
     return out;
   }
   function buildMergeData(r, d, bldg, body, det, addr){
@@ -4044,7 +4091,7 @@ window.DF = (function(){
     var city=s(det.building_city)||pa.city;
     var stateZip=s(det.building_state_zip)||pa.state_zip;
     var cityState=city?(city+(stateZip?', '+String(stateZip).split(/\s+/)[0]:'')):'';
-    var suiteNo=s(det.suite_number);
+    var suiteNo=(s(det.suite_number)||pa.suite).replace(/^(suite|ste\.?|#)\s*/i,'');   // "Suite 300" typed in the field must not print "Suite Suite 300"
     var years=r.term_months==null?null:r.term_months/12;
     var esc_=r.annual_escalation_pct;
     var data={
@@ -4053,17 +4100,19 @@ window.DF = (function(){
       broker: (me&&me.email)||'',
       client: s(d&&d.client_name), tenant: s(d&&d.client_name),
       building: s(bldg),
-      rent_structure: basisLabel(r.rent_basis, r.rent_basis_label),
+      // blank (so the pre-send check flags it) when there is no structure, or OTHER with no name
+      rent_structure: (!r.rent_basis || (r.rent_basis==='OTHER' && !r.rent_basis_label)) ? '' : basisLabel(r.rent_basis, r.rent_basis_label),
       base_rent: base==null?'':('$'+Number(base).toFixed(2)),
       opex: opex==null?'':('$'+Number(opex).toFixed(2)),
       gross_rent: base==null?'':('$'+(Number(base)+(Number(opex)||0)).toFixed(2)),
       size_sf: r.size_sf==null?'':Number(r.size_sf).toLocaleString(),
       term_months: r.term_months==null?'':String(r.term_months),
-      term_years: r.term_months==null?'':(r.term_months/12).toFixed(1),
+      term_years: years==null?'':numTrim(years),   // same figure as {{LEASE_TERM_YEARS}}
       escalation: esc_==null?'':(numTrim(esc_)+'%'),   // 2.75% must print as 2.75%, not 2.8%
       free_rent: r.free_rent_months==null?'':String(r.free_rent_months),
       ti: r.ti_psf==null?'':('$'+Number(r.ti_psf).toFixed(2)),
-      notes: s(r.summary),
+      // the round summary carries internal AI caveats; they must not print in a landlord letter
+      notes: s(r.summary).split('\n').filter(function(l){ return !/^\s*•\s*(AI-read from|Verify against)/.test(l); }).join('\n').trim(),
       proposal_body: s(body!=null?body:r.draft_text),
       /* ---- letterhead tags (double-brace templates, e.g. the Full Service
              (Office) proposal). Bare numbers — the $ and % live in the doc. ---- */
@@ -4237,11 +4286,19 @@ window.DF = (function(){
     // merge what is on screen, not what was last saved: an edited rent must not go out at the old number
     var r=_curRound.r, dealId=_curRound.dealId, d=deals.filter(function(x){return x.id===dealId;})[0];
     if($('f_base')&&$('f_basis')){ try{ r=Object.assign({}, _curRound.r, readRoundForm()); }catch(e){} }
+    // Finalize files the SAVED round. If the screen differs, the letter sent and the
+    // copy on record would not match: say so before downloading.
+    var saved=_curRound.r, unsaved=['rent_basis','rent_basis_label','base_rent_psf','opex_psf','size_sf','term_months','annual_escalation_pct','free_rent_months','ti_psf'].filter(function(k){
+      var a=saved[k], b=r[k]; if(a===''||a===undefined) a=null; if(b===''||b===undefined) b=null;
+      return (a==null||b==null) ? a!==b : String(a)!==String(b) && Number(a)!==Number(b);
+    });
+    if(unsaved.length && !confirm('Some terms on screen are not saved yet. The download will use what is on screen, but "Generate & finalize" files the saved terms.\n\nSave the round after downloading so they match. Download now?')) return;
     var det=readLetterheadDetails();
     if(det){
       _curRound.details=det;
       // persist on the proposal so the next round (and next download) has them
-      try{ await q(sb.from('proposals').update({details:det}).eq('id',_curRound.proposalId)); }catch(e){}
+      try{ await q(sb.from('proposals').update({details:det}).eq('id',_curRound.proposalId)); }
+      catch(e){ alert('The letterhead details could not be saved ('+(e.message||e)+'). This download uses them, but finalize will not until they save.'); }
     } else det=_curRound.details||{};
     var bodyEl=$('f_draft_text'), data=buildMergeData(r, d, _curRound.building, bodyEl?bodyEl.value:r.draft_text, det, _curRound.address);
     var ab; try{ ab=await letterheadBytes(); }catch(e){ alert(e.message||String(e)); return; }
@@ -4558,7 +4615,9 @@ window.DF = (function(){
     try{
       await q(sb.from('deals').update({stage:stage, updated_at:new Date().toISOString()}).eq('id',dealId).select().single());
       var d=deals.filter(function(x){return x.id===dealId;})[0]; if(d) d.stage=stage;
+      openDeal(dealId);   // redraw so the next-step banner and checklist follow the new stage
     }catch(e){
+      openDeal(dealId);   // put the dropdown back to the stage that is actually saved
       var msg=(e.message||'')+'';
       if(/stage_check|violates check/i.test(msg)) alert('The “Needs & Research” and “Evaluating Options” stages aren\'t enabled in the database yet. Run the stage-update SQL in Supabase, then try again.');
       else alert('Could not update stage: '+msg);

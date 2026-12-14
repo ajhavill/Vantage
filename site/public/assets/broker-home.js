@@ -110,8 +110,11 @@
     var year = new Date().getFullYear();
     var byId = {}; deals.forEach(function (d) { byId[d.id] = d; });
     var active = deals.filter(function (d) { return d.stage !== "dead" && d.stage !== "executed"; });
-    var pipeComm = active.reduce(function (s, d) { return s + (num(d.commission_amount) || 0); }, 0);
-    var collectedYTD = deals.filter(function (d) { return d.commission_status === "paid" && d.commission_paid_on && (new Date(d.commission_paid_on)).getFullYear() === year; }).reduce(function (s, d) { return s + (num(d.commission_amount) || 0); }, 0);
+    // a dead deal's checklist, tasks and lease dates are not on anyone's plate
+    var notDead = function (x) { var d = byId[x.deal_id]; return !d || d.stage !== "dead"; };
+    tasks = tasks.filter(notDead); steps = steps.filter(notDead); absts = absts.filter(notDead);
+    var pipeComm = active.filter(function (d) { return d.commission_status !== "paid"; }).reduce(function (s, d) { return s + (num(d.commission_amount) || 0); }, 0);
+    var collectedYTD = deals.filter(function (d) { return d.commission_status === "paid" && d.commission_paid_on && String(d.commission_paid_on).slice(0, 4) === String(year); }).reduce(function (s, d) { return s + (num(d.commission_amount) || 0); }, 0);
     var collectedAll = deals.filter(function (d) { return d.commission_status === "paid"; }).reduce(function (s, d) { return s + (num(d.commission_amount) || 0); }, 0);
     var openTasks = tasks.filter(function (t) { return !t.done; });
     var overdue = 0;
@@ -123,7 +126,8 @@
     steps.forEach(function (s) { feed.push({ date: s.due_date, kind: "step", label: s.label, dealId: s.deal_id }); });
     absts.forEach(function (a) { (a.key_dates || []).forEach(function (k) { if (k && k.date) feed.push({ date: k.date, kind: "critical", label: (k.label || "Critical date"), dealId: a.deal_id }); }); if (a.expiration_date) feed.push({ date: a.expiration_date, kind: "critical", label: "Lease expiration", dealId: a.deal_id }); });
     feed.sort(function (x, y) { return x.date < y.date ? -1 : (x.date > y.date ? 1 : 0); });
-    var feedItems = feed.filter(function (f) { var du = daysUntil(f.date); return du != null && du <= 60; }).slice(0, 14);
+    // a lease date that has passed is history, not a to-do (keep two weeks of grace so a just-missed one still shows)
+    var feedItems = feed.filter(function (f) { var du = daysUntil(f.date); return du != null && du <= 60 && (f.kind !== "critical" || du >= -14); }).slice(0, 14);
 
     var recs = buildRecs(active, steps, tasks, absts, byId);
 

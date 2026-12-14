@@ -232,7 +232,7 @@
     if(base==null||!T||T<=0) return null;
     var opex=num(r.opex_psf)||0, e=(num(r.annual_escalation_pct)||0)/100, free=num(r.free_rent_months)||0, ti=num(r.ti_psf)||0;
     var totalBase=0;
-    for(var m=1;m<=T;m++){ var yr=Math.floor((m-1)/12); var monthly=base*Math.pow(1+e,yr); if(m>free) totalBase+=monthly; }
+    for(var m=1;m<=T;m++){ var yr=Math.floor((m-1)/12); var monthly=base*Math.pow(1+e,yr); totalBase+=monthly*Math.min(1,Math.max(0,m-free)); }
     // rent is $/SF per MONTH throughout (same rule as deals.html)
     var years=T/12, costPerSF=totalBase+opex*T-ti;
     return { netEff:costPerSF/T, costPerSF:costPerSF, grossStart:base+opex, years:years };
