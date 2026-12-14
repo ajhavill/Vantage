@@ -167,7 +167,7 @@ exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  const user = await sb.userFromToken(body.token);   // broker must be signed in — CoStar data is internal-only
+  const user = await sb.brokerFromToken(body.token);   // broker must be signed in — CoStar data is internal-only
   if (!user) { console.log("report-import: unauthorized"); return { statusCode: 401, body: "unauthorized" }; }
 
   const jobId = String(body.jobId || "");

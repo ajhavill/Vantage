@@ -48,7 +48,7 @@ exports.handler = async (event) => {
   let body;
   try { body = JSON.parse(event.body || "{}"); } catch (e) { return json(400, { error: "Malformed request body." }); }
 
-  const user = await sb.userFromToken(body.token);
+  const user = await sb.brokerFromToken(body.token);
   if (!user) return json(401, { error: "Your session expired — please sign in again." });
 
   const dealId = String(body.dealId || "");
