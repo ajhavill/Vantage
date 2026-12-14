@@ -90,11 +90,17 @@ exports.handler = async (event) => {
       target = { id: inv.user.id, role: "client" };
       // belt & braces: the trigger should have done this, but a client profile must
       // NEVER carry an org or a broker role (org-scoped RLS would open broker data)
-      await rest("profiles?id=eq." + encodeURIComponent(target.id), {
+      const fix = await rest("profiles?id=eq." + encodeURIComponent(target.id), {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+        headers: { "Content-Type": "application/json", Prefer: "return=representation" },
         body: JSON.stringify({ role: "client", org_id: null })
       });
+      // If this didn't take, the new login may be sitting in the firm's org as a
+      // broker. Do not grant anything or tell the broker it worked.
+      const fixed = fix.ok && Array.isArray(fix.data) && fix.data[0];
+      if (!fixed || fixed.role !== "client" || fixed.org_id) {
+        return json(500, { error: "The client account was created but could not be locked to client-only access. Do not share the link; run supabase/client-portal.sql and try again." });
+      }
     } else {
       // invite raced with another signup — re-read and re-check the role
       const again = await rest("profiles?email=eq." + encodeURIComponent(email) + "&select=id,role&limit=1");

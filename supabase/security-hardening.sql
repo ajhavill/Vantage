@@ -44,3 +44,25 @@ begin
     execute format('create policy %I on public.%I as restrictive for insert to authenticated with check (not public.is_client())', t || '_no_client_insert', t);
   end loop;
 end $$;
+
+-- 3) Job history is per firm: a broker sees only their own org's runs.
+drop policy if exists bd_job_runs_select on public.bd_job_runs;
+create policy bd_job_runs_select on public.bd_job_runs for select using (
+  org_id = public.current_org() or public.is_platform_admin()
+);
+
+-- 4) "+ Add step" in the program builder: the screen doesn't send org_id and
+--    the column has no default, so the insert was refused. Stamp it, and keep
+--    updated_at current.
+create or replace function public.stamp_bd_template()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.org_id is null then
+    select org_id into new.org_id from public.profiles where id = auth.uid();
+  end if;
+  new.updated_at := now();
+  return new;
+end; $$;
+drop trigger if exists bd_templates_stamp on public.bd_templates;
+create trigger bd_templates_stamp before insert or update on public.bd_templates
+  for each row execute function public.stamp_bd_template();

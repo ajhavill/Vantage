@@ -145,7 +145,10 @@ cross join (values
   (10,'email','Closing the loop',
    'Hi {{first_name}},'||chr(10)||chr(10)||'I''ll stop reaching out — clearly the timing isn''t right, and I respect your inbox.'||chr(10)||chr(10)||'When {{company}}''s lease does come up, the market data is yours for the asking. No pitch, just the numbers.'||chr(10)||chr(10)||'Andrew Havill'||chr(10)||'Havill & Co.')
 ) as t(step, touch_type, subject, body)
-on conflict (org_id, step) do nothing;
+-- Seed only an org that has no program yet. (The old "on conflict (org_id, step)"
+-- broke on a re-run once bd-builder.sql dropped that unique, and would have
+-- re-added steps the broker had deleted.)
+where not exists (select 1 from public.bd_templates x where x.org_id = o.id);
 
 -- ============================ bd_job_runs =============================
 create table if not exists public.bd_job_runs (
@@ -164,5 +167,5 @@ create index if not exists bd_job_runs_job_idx on public.bd_job_runs(job, ran_at
 alter table public.bd_job_runs enable row level security;
 drop policy if exists bd_job_runs_select on public.bd_job_runs;
 create policy bd_job_runs_select on public.bd_job_runs for select using (
-  public.current_org() is not null
+  org_id = public.current_org() or public.is_platform_admin()
 );
