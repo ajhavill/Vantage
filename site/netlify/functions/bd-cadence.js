@@ -65,9 +65,9 @@ async function dueContacts() {
 // to draft it. `missing` = the prospect tables aren't in this database yet.
 async function dueEnrollments(org, todayIso) {
   const sel = "id,contact_id,company_id,tenancy_id,status,step,next_touch_date," +
-    "contact:prospect_contacts(full_name,first_name,last_name,title,work_email,mobile_phone,direct_phone,do_not_call,do_not_mail)," +
+    "contact:prospect_contacts(full_name,first_name,last_name,title,work_email,mobile_phone,direct_phone,do_not_call,do_not_mail,mail_street,mail_suite,mail_city,mail_state,mail_zip)," +
     "company:prospect_companies(name,status)," +
-    "tenancy:prospect_tenancies(suite,building:prospect_buildings(address,city,submarket))";
+    "tenancy:prospect_tenancies(suite,building:prospect_buildings(address,city,state,zip,submarket))";
   const r = await sb.rest("prospect_enrollments?org_id=eq." + org + "&status=eq.active&next_touch_date=lte." + todayIso +
     "&select=" + encodeURIComponent(sel) + "&order=next_touch_date.asc&limit=300");
   if (!r.ok) return { ok: false, missing: r.status === 404, error: "prospect roster read failed (" + r.status + "): " + (r.text || "").slice(0, 160), rows: [] };
@@ -129,7 +129,7 @@ exports.handler = async (event) => {
   const planned = pPlan.rows.concat(hPlan.rows);
   let inserted = 0;
   if (planned.length) {
-    const rows = planned.map((r) => Object.assign({ org_id: org, prospect_contact_id: null, enrollment_id: null }, r));
+    const rows = planned.map((r) => Object.assign({ org_id: org, prospect_contact_id: null, enrollment_id: null, mail_address: null }, r));
     const ins = await sb.rest("bd_queue?on_conflict=org_id,dedup_key", {
       method: "POST",
       headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" },

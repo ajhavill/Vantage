@@ -107,7 +107,9 @@ exports.handler = async (event) => {
       hubspot: hub.configured(),
       resend: !!process.env.RESEND_API_KEY,
       from: process.env.RESEND_FROM || process.env.EMAIL_FROM || null,
-      anthropic: !!process.env.ANTHROPIC_API_KEY
+      anthropic: !!process.env.ANTHROPIC_API_KEY,
+      gmail: !!(process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN),
+      lusha: !!process.env.LUSHA_API_KEY
     }
   });
 };

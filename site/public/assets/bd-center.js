@@ -88,12 +88,10 @@
     { day_offset: 1, touch_type: "mail", label: "Brochure + hand-written note" },
     { day_offset: 9, touch_type: "call", label: "Call #1 — reference the brochure (VM ok, bridge email after)" },
     { day_offset: 15, touch_type: "email", label: "Email #1 — submarket snapshot" },
-    { day_offset: 22, touch_type: "call", label: "Call #2 — no voicemail" },
     { day_offset: 28, touch_type: "email", label: "Email #2 — building-specific hook" },
     { day_offset: 35, touch_type: "mail", label: "Unique-value letter, hand-signed" },
-    { day_offset: 41, touch_type: "call", label: "Call #3 — VM referencing the letter" },
+    { day_offset: 41, touch_type: "call", label: "Call #2 — VM referencing the letter" },
     { day_offset: 48, touch_type: "email", label: "Email #3 — direct meeting ask" },
-    { day_offset: 54, touch_type: "call", label: "Call #4 — no voicemail" },
     { day_offset: 61, touch_type: "email", label: "Email #4 — professional breakup" }
   ];
 
@@ -141,7 +139,7 @@
     newsletter: "Newsletter", proposals: "Proposals", signals: "Signals", templates: "Templates"
   };
   var S = {
-    pl: { rows: null, enr: {}, sel: {}, filter: "ready", q: "", loading: false, err: null, msg: null, missing: false, outreachReady: true },
+    pl: { meetingFor: null, rows: null, enr: {}, sel: {}, filter: "ready", q: "", loading: false, err: null, msg: null, missing: false, outreachReady: true },
     view: "overview",
     data: null, loading: false, err: null, editing: null,
     clips: null, clipsErr: null, issues: null, issue: null,
@@ -391,6 +389,8 @@
     ".bdc-pltbl td b+span{display:block;font-size:12px;color:var(--ink-faint,#6B7480);margin-top:2px}" +
     ".bdc-pltbl .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}" +
     ".bdc-pltbl td a{font-size:12px;color:var(--accent,#1F4FD8);margin-left:6px}" +
+    ".bdc-placts{margin-top:4px;display:flex;flex-wrap:wrap;gap:2px 10px}.bdc-pltbl .bdc-placts a{margin-left:0}" +
+    ".bdc-pltbl td b a.bdc-brief{font-weight:500;margin-left:6px}" +
     ".bdc-chip{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;border:1px solid var(--line-2,#D5D9DE);color:var(--ink-soft,#4E5661);background:#fff;white-space:nowrap}" +
     ".bdc-chip.on{border-color:var(--accent,#1F4FD8);color:var(--accent,#1F4FD8)}" +
     ".bdc-chip.warn{border-color:#E3C58A;color:#8A5A00;background:#FFF9EC}" +
@@ -1395,6 +1395,7 @@
     var runs = (d && d.runs) || {};
     var cad = runs["bd-cadence"];
     var sig = runs["bd-signal-watch"];
+    var rep = runs["bd-replies"], news = runs["bd-signals"];
     var funnel = (d && d.funnel) || {};
     var fresh = (d && d.freshness) || {};
     var sc = (sig && sig.counts) || {};
@@ -1405,6 +1406,13 @@
         cad ? ("ran " + ago(cad.ran_at) + (cad.counts ? ", drafted " + (cad.counts.drafted || 0) + ", skipped " + (cad.counts.skipped || 0) : "") + (cad.ok ? "" : ", " + esc(cad.note || "failed"))) : "hasn't run yet"],
       ["Signal watcher", sig ? (sig.ok ? "ok" : "err") : "off",
         sig ? ("ran " + ago(sig.ran_at) + (sig.ok ? ", " + (sc.drafted || 0) + " drafted, " + (sc.negative_flagged || 0) + " flagged" : ", " + esc(sig.note || "failed"))) : "daily at 7:13 AM, first run pending"],
+      ["Reply watcher", !cfg.gmail ? "off" : (rep ? (rep.ok ? "ok" : "err") : "warn"),
+        !cfg.gmail ? "Gmail not connected, so replies aren’t detected yet" : (rep ? "ran " + ago(rep.ran_at) + (rep.ok ? ", watching " + ((rep.counts || {}).watching || 0) + ", " + ((rep.counts || {}).replies || 0) + " new replies" : ", " + esc(rep.note || "failed")) : "runs hourly, first run pending") +
+        (cfg.gmail ? ' <a href="#" onclick="__bdRunJob(\'bd-replies\',this);return false">Check now</a>' : "")],
+      ["News watcher", news ? (news.ok ? "ok" : "warn") : "off",
+        (news ? "ran " + ago(news.ran_at) + ", checked " + ((news.counts || {}).companies_checked || 0) + " companies, " + ((news.counts || {}).new_signals || 0) + " new headlines" + (news.ok ? "" : ", " + esc(news.note || "")) : "runs daily, first run pending") +
+        ' <a href="#" onclick="__bdRunJob(\'bd-signals\',this);return false">Check now</a>'],
+      ["Contact lookup", cfg.lusha ? "ok" : "off", cfg.lusha ? "Lusha connected" : "Lusha not connected"],
       ["Market data", fresh.market_spaces ? "ok" : "warn", fresh.market_spaces ? "spaces updated " + ago(fresh.market_spaces) : "no tracked spaces yet"],
       ["Pipeline counts", funnel.connected ? (funnel.error ? "warn" : "ok") : "off", funnel.connected ? (funnel.error ? esc(funnel.error) : "live from HubSpot") : "needs HubSpot"]
     ];
@@ -1436,7 +1444,7 @@
     var open = editing || S.open === q.id;
     var isEmail = q.touch_type === "email";
     var id = q.id;
-    var why = q.step_label || (q.source === "signal" ? "Signal: " + (q.signal_note || "") : "Manual touch");
+    var why = q.step_label || (q.source === "signal" ? "News: " + (q.signal_note || "") : "Manual touch");
     var meta = '<span class="' + (overdue(q.due_date) ? "late" : "") + '">Due ' + fmtDate(q.due_date) + "</span>" +
       (q.email && isEmail ? " · " + esc(q.email) : "") + (q.phone && q.touch_type === "call" ? " · " + esc(q.phone) : "");
     var acts = isEmail
@@ -1453,6 +1461,8 @@
         '<button class="bdc-btn" onclick="__bdCancel()">Cancel</button></div></div></div>';
     } else if (open) {
       body = '<div class="bdc-row-body"><div class="bdc-prev">' +
+        (q.signal_note ? '<span class="sj">Why now: ' + esc(q.signal_note) + "</span>" : "") +
+        (q.mail_address ? '<span class="sj">Mail to: ' + esc(q.mail_address.replace(/\n/g, ", ")) + "</span>" : "") +
         (q.subject ? '<span class="sj">' + esc(q.subject) + "</span>" : "") +
         (esc(q.body || "") || '<span class="bdc-mut">No draft text for this touch.</span>') + "</div>" +
         '<div class="bdc-item-act">' +
@@ -1516,7 +1526,7 @@
       (cad ? " · drafts last prepared " + ago(cad.ran_at) : "") + '</span><em>Details</em></summary>' +
       '<div class="bdc-auto-body"><table class="bdc-tbl">' + parts + "</table>" +
       (jobs ? '<h4>Job runs</h4><table class="bdc-tbl">' + jobs + "</table>" : "") +
-      '<p class="bdc-note">Emails send one at a time through Resend as personal mail. Marking a contact Responded in HubSpot pauses them, and the engine never touches paused, met, converted or do-not-contact records. The signal watcher runs daily at 7:13 AM and drafts at most one congratulations note per company every two weeks; negative news is flagged, never drafted.</p>' +
+      '<p class="bdc-note">Emails send one at a time through Resend as personal mail, and only when you approve them. A reply, a logged meeting or Stop ends a person’s sequence. News is checked daily for companies in outreach and drafts at most one note per company; you decide whether it goes.</p>' +
       "</div></details>";
   }
 
@@ -1536,6 +1546,7 @@
       '<div class="bdc-actions">' +
       '<button class="bdc-btn" onclick="__bdLoad()">' + (S.loading ? "Loading…" : "Refresh") + "</button>" +
       '<button class="bdc-btn" onclick="__bdRun(this)" title="Draft any touches that are due now">Prepare drafts now</button>' +
+      (mailRows().length ? '<button class="bdc-btn" onclick="__bdPrint()" title="One print job: pull sheet, letters and address labels">Print letters (' + mailRows().length + ")</button>" : "") +
       (pendEmails >= 2 ? '<button class="bdc-btn pri" onclick="__bdSendAll(this)">Approve all emails (' + pendEmails + ")</button>" : "") +
       "</div></div>";
 
@@ -1545,19 +1556,104 @@
 
     var queue = '<div class="bdc-panel"><div class="bdc-ph"><h3>Today’s touches</h3><span class="bdc-mut">' + (q.length ? plural(q.length, "touch") + " waiting" : "") + "</span></div>" +
       (q.length ? q.map(queueItemHtml).join("")
-        : '<div class="bdc-pb"><div class="bdc-empty"><b>You’re clear for today.</b><br>Drafts are prepared every morning for anyone due a touch. To start someone, set their Marketing Program Status to active with a Next Touch Date in HubSpot, then choose Prepare drafts now.</div></div>') +
+        : '<div class="bdc-pb"><div class="bdc-empty"><b>You’re clear for today.</b><br>Drafts are prepared every morning for anyone due a touch. To start someone, open Prospects, tick the companies you want and choose Start outreach.</div></div>') +
       "</div>";
 
-    el.innerHTML = head + alert + statsHtml(d) +
+    el.innerHTML = head + alert + printBarHtml() + statsHtml(d) +
       '<div class="bdc-today"><div>' + queue + '</div><div class="bdc-side">' + pipelineHtml(d) + activityHtml(d) + "</div></div>" +
       automationHtml(d, list);
   }
+
+  /* ---------------- print batch (letters) ----------------
+   * Every letter waiting on Today in one print job: a pull sheet (who gets
+   * what), a page per letter that has real letter text, and a sheet of address
+   * labels (Avery 5160, 30 per page). Pieces whose draft is a print instruction
+   * ("PRINT + MAIL: brochure…") appear on the pull sheet only. */
+  function pEsc(s) { return esc(s == null ? "" : s); }
+  function mailRows() { return ((S.data && S.data.queue) || []).filter(function (q) { return q.touch_type === "mail"; }); }
+  function isInstruction(q) { return /^\s*(print|mail)\b/i.test(q.body || ""); }
+  function printBatch() {
+    var rows = mailRows();
+    if (!rows.length) return;
+    var today = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+    var noAddr = rows.filter(function (q) { return !q.mail_address; }).length;
+    var pull = '<section class="pg"><h1>Letters to mail — ' + pEsc(today) + "</h1><p class=\"sm\">" + rows.length + " piece" + (rows.length === 1 ? "" : "s") +
+      (noAddr ? " · " + noAddr + " with no address on file" : "") + "</p><table><thead><tr><th></th><th>To</th><th>Address</th><th>What goes in the envelope</th></tr></thead><tbody>" +
+      rows.map(function (q) {
+        return '<tr><td class="bx">☐</td><td><b>' + pEsc(q.contact_name) + "</b><br>" + pEsc(q.company_name) + "</td><td>" +
+          (q.mail_address ? pEsc(q.mail_address).replace(/\n/g, "<br>") : "<i>No address on file</i>") + "</td><td>" +
+          pEsc(String(q.step_label || "").replace(/^Step \d+\/\d+ — /, "")) + (isInstruction(q) ? '<div class="sm">' + pEsc(q.body) + "</div>" : "") + "</td></tr>";
+      }).join("") + "</tbody></table></section>";
+    var letters = rows.filter(function (q) { return !isInstruction(q) && q.body; }).map(function (q) {
+      return '<section class="pg letter"><p>' + pEsc(today) + '</p><p class="addr">' + pEsc(q.mail_address || (q.contact_name + "\n" + (q.company_name || ""))).replace(/\n/g, "<br>") +
+        "</p>" + pEsc(q.body).split(/\n{2,}/).map(function (p) { return "<p>" + p.replace(/\n/g, "<br>") + "</p>"; }).join("") + "</section>";
+    }).join("");
+    var withAddr = rows.filter(function (q) { return q.mail_address; });
+    var labels = "";
+    for (var i = 0; i < withAddr.length; i += 30) {
+      labels += '<section class="pg labels">' + withAddr.slice(i, i + 30).map(function (q) {
+        return '<div class="lb">' + pEsc(q.mail_address).replace(/\n/g, "<br>") + "</div>";
+      }).join("") + "</section>";
+    }
+    var css = "@page{size:letter;margin:0}body{margin:0;font:11pt/1.45 Georgia,serif;color:#111}" +
+      ".pg{box-sizing:border-box;width:8.5in;min-height:11in;padding:1in;page-break-after:always}" +
+      "h1{font:700 15pt Helvetica,Arial,sans-serif;margin:0 0 4pt}.sm{font:9pt/1.35 Helvetica,Arial,sans-serif;color:#555}" +
+      "table{width:100%;border-collapse:collapse;margin-top:12pt;font:9.5pt/1.35 Helvetica,Arial,sans-serif}th{text-align:left;border-bottom:1pt solid #111;padding:4pt 6pt}" +
+      "td{border-bottom:.5pt solid #bbb;padding:6pt;vertical-align:top}.bx{font-size:13pt;width:18pt}" +
+      ".letter p{margin:0 0 11pt}.letter .addr{margin:22pt 0}" +
+      ".labels{padding:.5in .1875in 0;display:grid;grid-template-columns:repeat(3,2.625in);column-gap:.125in;grid-auto-rows:1in;align-content:start}" +
+      ".lb{box-sizing:border-box;padding:.08in .15in;font:9.5pt/1.25 Helvetica,Arial,sans-serif;overflow:hidden}";
+    var w = window.open("", "_blank");
+    if (!w) { alert("Your browser blocked the print window. Allow pop-ups for Vantage and try again."); return; }
+    w.document.write("<!doctype html><html><head><meta charset=\"utf-8\"><title>Letters to mail — " + pEsc(today) + "</title><style>" + css + "</style></head><body>" + pull + letters + labels + "</body></html>");
+    w.document.close();
+    setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 300);
+    S.printed = rows.map(function (q) { return q.id; });
+    render();
+  }
+  function printedDone(btn) {
+    var ids = S.printed || [];
+    if (!ids.length) return;
+    btn.disabled = true; btn.textContent = "Marking…";
+    token(function (t) {
+      fetch("/.netlify/functions/bd-queue-act", { method: "POST", body: JSON.stringify({ token: t, action: "done_many", ids: ids }) })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { if (d && d.error) alert(d.error); S.printed = null; load(); })
+        .catch(function () { S.printed = null; load(); });
+    });
+  }
+  function printBarHtml() {
+    var n = (S.printed || []).length;
+    if (!n) return "";
+    return '<div class="bdc-plmsg"><b>' + n + " letter" + (n === 1 ? "" : "s") + " sent to the printer.</b> Once they’re signed and in the mail: " +
+      '<button class="bdc-btn pri" onclick="__bdPrinted(this)">Mark all ' + n + ' mailed</button> ' +
+      '<button class="bdc-btn" onclick="__bdPrintCancel()">Not yet</button></div>';
+  }
+  function runJob(fn, btn) {
+    var label = btn.textContent; btn.disabled = true; btn.textContent = "Checking…";
+    token(function (t) {
+      fetch("/.netlify/functions/" + fn, { method: "POST", body: JSON.stringify({ token: t, run: "now" }) })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          btn.disabled = false; btn.textContent = label;
+          var c = (d && d.counts) || {};
+          if (d && d.error) alert(d.error);
+          else alert(fn === "bd-replies" ? "Checked " + (c.watching || 0) + " people in outreach. New replies: " + (c.replies || 0) + "."
+            : "Checked " + (c.companies_checked || 0) + " companies. New headlines: " + (c.new_signals || 0) + ".");
+          load();
+        })
+        .catch(function (e) { btn.disabled = false; btn.textContent = label; alert(String(e.message || e)); });
+    });
+  }
+  window.__bdPrint = printBatch; window.__bdPrinted = printedDone;
+  window.__bdPrintCancel = function () { S.printed = null; render(); };
+  window.__bdRunJob = runJob;
 
   /* ---------------- prospects (Vantage's own roster → outreach) ----------------
    * Every tenancy from prospect_pipeline, ranked by estimated commission, with
    * who is already in the program. Selecting rows and choosing Start outreach
    * enrolls one contact per company; the daily engine drafts from there. */
-  var PL_FILTERS = { ready: "Ready to start", active: "In outreach", nocontact: "No contact", all: "All" };
+  var PL_FILTERS = { ready: "Ready to start", warm: "Warm", active: "In outreach", nocontact: "No contact", all: "All" };
   var PL_STATUS = { active: "In outreach", paused: "Paused", responded: "Responded", meeting: "Meeting set", client: "Client", complete: "Finished", stopped: "Stopped" };
 
   function loadPlist(force) {
@@ -1596,11 +1692,18 @@
       if (S.pl.filter === "ready" && st !== "ready") return false;
       if (S.pl.filter === "active" && st !== "active" && st !== "other") return false;
       if (S.pl.filter === "nocontact" && st !== "nocontact") return false;
+      if (S.pl.filter === "warm" && !(S.pl.enr[r.company_id] && S.pl.enr[r.company_id].warm)) return false;
       if (q && (String(r.company || "") + " " + String(r.address || "") + " " + String(r.city || "")).toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
   }
-  function plCanSelect(r) { var st = plState(r); return st === "ready" || st === "unverified"; }
+  function plCanSelect(r) { var st = plState(r); return st === "ready" || st === "unverified" || st === "nocontact"; }
+  // What "select all" picks: verified prospects ready to start, or, on the No
+  // contact filter, the first 10 companies (one contact lookup batch).
+  function plAllTargets(shown) {
+    if (S.pl.filter === "nocontact") return shown.filter(function (r) { return plState(r) === "nocontact"; }).slice(0, 10);
+    return shown.filter(function (r) { return plState(r) === "ready"; });
+  }
   function plMoney(n) { return n == null ? "–" : "$" + Math.round(Number(n)).toLocaleString("en-US"); }
   function plNum(n) { return n == null ? "–" : Math.round(Number(n)).toLocaleString("en-US"); }
 
@@ -1609,8 +1712,14 @@
     if (e) {
       var label = PL_STATUS[e.status] || e.status;
       var more = e.status === "active" ? (e.step ? " · step " + e.step + " done" : " · starts " + fmtDate(e.next_touch_date)) : "";
-      return '<span class="bdc-chip on">' + esc(label) + "</span><span class=\"bdc-mut\">" + esc(more) + "</span>" +
-        (e.status === "active" ? ' <a href="#" onclick="__bdPlStop(\'' + e.id + "');return false\">Stop</a>" : "");
+      return '<span class="bdc-chip on">' + esc(label) + "</span>" + (e.warm ? ' <span class="bdc-chip warn" title="' + esc(e.warm_reason || "") + '">Warm</span>' : "") +
+        "<span class=\"bdc-mut\">" + esc(more) + "</span>" +
+        (e.status === "active" ? '<div class="bdc-placts"><a href="#" onclick="__bdPlWarm(\'' + e.id + "',true);return false\">Replied</a>" +
+          (e.warm ? "" : '<a href="#" onclick="__bdPlWarm(\'' + e.id + "',false);return false\">Mark warm</a>") +
+          '<a href="#" onclick="__bdPlMeeting(\'' + e.id + "');return false\">Meeting held</a>" +
+          '<a href="#" onclick="__bdPlStop(\'' + e.id + "');return false\">Stop</a></div>" : "") +
+        (e.status === "responded" ? '<div class="bdc-placts"><a href="#" onclick="__bdPlMeeting(\'' + e.id + "');return false\">Meeting held</a></div>" : "") +
+        (e.status === "meeting" ? '<div class="bdc-placts"><a href="#" data-c="' + esc(r.company) + '" onclick="__bdPlDeal(this.dataset.c);return false">Open a deal</a></div>' : "");
     }
     if (st === "nocontact") return '<span class="bdc-chip warn">No contact</span>';
     if (st === "blocked") return '<span class="bdc-chip">Do not contact</span>';
@@ -1620,10 +1729,13 @@
 
   function renderPlist(el) {
     var P = S.pl;
-    var picked = Object.keys(P.sel).filter(function (k) { return P.sel[k]; });
+    var pickedRows = (P.rows || []).filter(function (r) { return P.sel[r.tenancy_id]; });
+    var pickedNo = pickedRows.filter(function (r) { return plState(r) === "nocontact"; });
+    var pickedGo = pickedRows.filter(function (r) { return plState(r) !== "nocontact"; });
     var head = viewHead("Prospects", "Every tenancy from your workbooks, ranked by estimated commission. Pick who should start outreach.",
       '<button class="bdc-btn" onclick="__bdPlLoad()">' + (P.loading ? "Loading…" : "Refresh") + "</button>" +
-      (picked.length ? '<button class="bdc-btn pri" onclick="__bdPlEnroll(this)">Start outreach (' + picked.length + ")</button>" : ""));
+      (pickedNo.length ? '<button class="bdc-btn" onclick="__bdPlEnrich(this)">Find contacts (' + Math.min(10, pickedNo.length) + ")</button>" : "") +
+      (pickedGo.length ? '<button class="bdc-btn pri" onclick="__bdPlEnroll(this)">Start outreach (' + pickedGo.length + ")</button>" : ""));
     if (P.err) { el.innerHTML = head + '<div class="bdc-alert">' + esc(P.err) + "</div>"; return; }
     if (!P.rows) { el.innerHTML = head + '<div class="bdc-panel"><div class="bdc-pb"><div class="bdc-empty">Loading prospects…</div></div></div>'; return; }
     if (P.missing || !P.rows.length) {
@@ -1634,9 +1746,10 @@
     }
     var vis = plVisible();
     var shown = vis.slice(0, 200);
-    var selectable = shown.filter(function (r) { return plState(r) === "ready"; }); // select-all never sweeps in unverified tenancies
+    var selectable = plAllTargets(shown); // select-all never sweeps in unverified tenancies
     var allOn = selectable.length && selectable.every(function (r) { return P.sel[r.tenancy_id]; });
-    var counts = { ready: 0, active: 0, nocontact: 0, all: P.rows.length };
+    var counts = { ready: 0, warm: 0, active: 0, nocontact: 0, all: P.rows.length };
+    P.rows.forEach(function (r) { if (P.enr[r.company_id] && P.enr[r.company_id].warm) counts.warm++; });
     P.rows.forEach(function (r) { var st = plState(r); if (st === "ready") counts.ready++; else if (st === "active" || st === "other") counts.active++; else if (st === "nocontact") counts.nocontact++; });
 
     var bar = '<div class="bdc-plbar">' + Object.keys(PL_FILTERS).map(function (f) {
@@ -1650,7 +1763,7 @@
       var can = plCanSelect(r);
       var lease = r.lease_expiration ? fmtDate(r.lease_expiration) + " " + String(r.lease_expiration).slice(0, 4) : "–";
       return "<tr><td>" + (can ? '<input type="checkbox" aria-label="Select ' + esc(r.company) + '"' + (P.sel[r.tenancy_id] ? " checked" : "") + ' onchange="__bdPlSel(\'' + r.tenancy_id + "',this.checked)\" />" : "") + "</td>" +
-        '<td><b>' + esc(r.company) + '</b><span>' + esc(r.address || "") + (r.suite ? " · Suite " + esc(r.suite) : "") + (r.city ? " · " + esc(r.city) : "") + "</span></td>" +
+        '<td><b>' + esc(r.company) + ' <a href="#" class="bdc-brief" onclick="__bdPlBrief(\'' + r.tenancy_id + "');return false\">Brief</a></b><span>" + esc(r.address || "") + (r.suite ? " · Suite " + esc(r.suite) : "") + (r.city ? " · " + esc(r.city) : "") + "</span></td>" +
         '<td class="num">' + plNum(r.sf_best) + "</td>" +
         '<td class="num">' + plMoney(r.est_commission) + "</td>" +
         "<td>" + esc(lease) + "</td>" +
@@ -1663,13 +1776,21 @@
       '<th>Company</th><th class="num">SF</th><th class="num">Est. commission</th><th>Lease ends</th><th>Contact</th><th>Status</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="7"><div class="bdc-empty">Nothing matches this filter.</div></td></tr>') + "</tbody></table></div>" +
       (vis.length > shown.length ? '<div class="bdc-note">Showing the top ' + shown.length + " of " + vis.length + ". Search or filter to narrow the list.</div>" : "") +
-      '<div class="bdc-note">Starting outreach picks one contact per company, the lease decision-maker when there is one, and begins 15 people each weekday so first letters don’t all fall due together. Nothing is sent without your approval on Today.</div>';
+      '<div class="bdc-note">Starting outreach picks one contact per company, the lease decision-maker when there is one, and begins 15 people each weekday so first letters don’t all fall due together. Nothing is sent without your approval on Today. Find contacts looks up a decision-maker in Lusha for up to 10 companies at a time and uses Lusha credits.</div>';
 
-    el.innerHTML = head + notice + bar + table;
+    var mtg = "";
+    if (P.meetingFor) {
+      var mrow = (P.rows || []).filter(function (r) { return P.enr[r.company_id] && P.enr[r.company_id].id === P.meetingFor; })[0];
+      mtg = '<div class="bdc-panel" style="margin-bottom:12px"><div class="bdc-ph"><h3>Meeting held' + (mrow ? " — " + esc(mrow.company) : "") + '</h3></div><div class="bdc-pb"><div class="bdc-edit">' +
+        '<textarea id="bdcMtgNotes" placeholder="What you covered, one point per line. These go into the follow-up email draft and the prospect’s history."></textarea>' +
+        '<div class="bdc-item-act"><button class="bdc-btn pri" onclick="__bdPlMeetingSave(this)">Log meeting and draft follow-up</button>' +
+        '<button class="bdc-btn" onclick="__bdPlMeetingCancel()">Cancel</button></div></div></div></div>';
+    }
+    el.innerHTML = head + notice + mtg + bar + table;
   }
 
   function plEnroll(btn) {
-    var ids = (S.pl.rows || []).filter(function (r) { return S.pl.sel[r.tenancy_id]; }).map(function (r) { return r.tenancy_id; });
+    var ids = (S.pl.rows || []).filter(function (r) { return S.pl.sel[r.tenancy_id] && plState(r) !== "nocontact"; }).map(function (r) { return r.tenancy_id; });
     if (!ids.length) return;
     if (btn) { btn.disabled = true; btn.textContent = "Starting…"; }
     token(function (t) {
@@ -1694,11 +1815,120 @@
         .catch(function (e) { S.pl.msg = "Couldn’t stop outreach: " + esc(String(e.message || e)); render(); });
     });
   }
+  /* ---- prospects: warm, meeting, contact lookup, brief ---- */
+  function plPost(payload, done) {
+    token(function (t) {
+      fetch("/.netlify/functions/bd-prospects", { method: "POST", body: JSON.stringify(Object.assign({ token: t }, payload)) })
+        .then(function (r) { return r.json(); })
+        .then(done)
+        .catch(function (e) { S.pl.msg = "That didn’t go through: " + esc(String(e.message || e)); render(); });
+    });
+  }
+  function plWarm(id, replied) {
+    var reason = window.prompt(replied ? "What did they say? (shown on your call list)" : "Why are they warm? (shown on your call list)", replied ? "Replied" : "");
+    if (reason === null) return;
+    plPost({ action: "warm", enrollment_id: id, replied: !!replied, reason: reason }, function (d) {
+      S.pl.msg = d && d.error ? esc(d.error) : (replied ? "Marked as replied. Their sequence is stopped" : "Marked warm") + (d && d.queued ? " and a call is on Today." : ". No phone number on file, so no call was added.");
+      S.pl.rows = null; loadPlist(true);
+    });
+  }
+  function plMeetingSave(btn) {
+    var id = S.pl.meetingFor, notes = ($("bdcMtgNotes") || {}).value || "";
+    btn.disabled = true; btn.textContent = "Saving…";
+    plPost({ action: "meeting", enrollment_id: id, notes: notes }, function (d) {
+      S.pl.meetingFor = null;
+      S.pl.msg = d && d.error ? esc(d.error) : "<b>Meeting logged" + (d.company ? " for " + esc(d.company) : "") + ".</b> Their sequence is stopped" +
+        (d.drafted ? " and a follow-up email is drafted on Today for you to edit and send." : ". No email address on file, so no follow-up was drafted.") +
+        (d.company ? ' <a href="#" onclick="__bdPlDeal(this.dataset.c);return false" data-c="' + esc(d.company) + '">Open a deal for them</a> to build the survey and proposal.' : "");
+      S.pl.rows = null; loadPlist(true);
+    });
+  }
+  // A deal is where surveys and letterhead proposals are built (deals.html).
+  function plDeal(company) {
+    var sb = getSB(); if (!sb || !company) return;
+    token(function (t, user) {
+      if (!user) return;
+      sb.from("deals").insert({ owner_id: user.id, client_name: company, stage: "needs" }).select().single().then(function (r) {
+        if (r.error) { S.pl.msg = "Couldn’t open a deal: " + esc(sbErr(r.error)); render(); return; }
+        window.location.href = "deals.html";
+      });
+    });
+  }
+  function plEnrich(btn) {
+    var ids = (S.pl.rows || []).filter(function (r) { return S.pl.sel[r.tenancy_id] && plState(r) === "nocontact"; }).map(function (r) { return r.tenancy_id; }).slice(0, 10);
+    if (!ids.length) return;
+    if (!confirm("Look up a decision-maker for " + ids.length + " compan" + (ids.length === 1 ? "y" : "ies") + " in Lusha? This uses Lusha credits for each search and each email or phone revealed.")) return;
+    btn.disabled = true; btn.textContent = "Looking up…";
+    plPost({ action: "enrich", tenancy_ids: ids }, function (d) {
+      var f = (d && d.found) || [], m = (d && d.missed) || [];
+      S.pl.msg = (d && d.error ? esc(d.error) + " " : "") +
+        "<b>Found " + f.length + " contact" + (f.length === 1 ? "" : "s") + ".</b>" +
+        (f.length ? " " + f.map(function (x) { return esc(x.contact) + " at " + esc(x.company) + (x.title ? " (" + esc(x.title) + ")" : ""); }).join("; ") + "." : "") +
+        (m.length ? " Not found: " + m.map(function (x) { return esc(x.company) + " (" + esc(x.why) + ")"; }).join("; ") + "." : "") +
+        (d && d.credits != null ? " Lusha credits used: " + d.credits + "." : "");
+      S.pl.rows = null; loadPlist(true);
+    });
+  }
+  // A date-only value ("2027-06-30") is a calendar day, not midnight UTC: read
+  // it as local so it doesn't slide back a day west of Greenwich.
+  function briefDate(d) {
+    if (!d) return "–";
+    var dt = /^\d{4}-\d{2}-\d{2}$/.test(String(d)) ? new Date(d + "T00:00:00") : new Date(d);
+    return dt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  }
+  function plBrief(tenancyId) {
+    var w = window.open("", "_blank");
+    if (!w) { alert("Your browser blocked the brief window. Allow pop-ups for Vantage and try again."); return; }
+    w.document.write("<p style=\"font:14px sans-serif;padding:24px\">Building the brief…</p>");
+    plPost({ action: "brief", tenancy_id: tenancyId }, function (d) {
+      if (!d || d.error) { w.document.body.innerHTML = "<p style=\"font:14px sans-serif;padding:24px\">" + esc((d && d.error) || "Couldn’t build the brief.") + "</p>"; return; }
+      var p = d.prospect, b = d.building || {};
+      function row(k, v) { return v == null || v === "" ? "" : "<tr><th>" + esc(k) + "</th><td>" + v + "</td></tr>"; }
+      var lease = p.lease_expiration ? esc(briefDate(p.lease_expiration)) + (p.months_to_expiry != null ? " (" + p.months_to_expiry + " months)" : "") : "Not on file";
+      var facts = "<table class=\"kv\">" +
+        row("Space", esc((p.address || "") + (p.suite ? ", Suite " + p.suite : "") + (p.city ? ", " + p.city : ""))) +
+        row("Size", p.sf_best != null ? plNum(p.sf_best) + " SF" + (p.sf_actual == null ? " (estimated)" : "") : "Not on file") +
+        row("Lease ends", lease) +
+        row("Estimated commission", p.est_commission != null ? plMoney(p.est_commission) + " (at $" + esc(p.rent_psf) + "/SF)" : null) +
+        row("Industry", esc(p.industry || "")) + row("Website", esc(p.domain || "")) +
+        row("Current tenant rep", esc(p.existing_tenant_rep || "")) +
+        row("Angle", esc(p.pitch_angle || "")) + row("Warm intro", esc(p.warm_intro_path || "")) + "</table>";
+      var bld = "<table class=\"kv\">" + row("Class", esc(b.building_class || "")) + row("Size", b.rba_sf ? plNum(b.rba_sf) + " SF" : "") + row("Built", esc(b.year_built || "")) +
+        row("Leased", esc(b.pct_leased || "")) + row("Vacant", esc(b.vacant_sf || "")) + row("Asking rent", esc(b.asking_rent || "")) +
+        row("Owner", esc(b.true_owner || b.recorded_owner || "")) + row("Landlord rep", esc(b.landlord_rep || "")) + "</table>";
+      var people = d.contacts.length ? "<table><thead><tr><th>Name</th><th>Title</th><th>Email</th><th>Phone</th></tr></thead><tbody>" + d.contacts.map(function (c) {
+        return "<tr><td><b>" + esc(c.full_name) + "</b>" + (c.is_lease_dm ? " · decides" : "") + "</td><td>" + esc(c.title || "") + "</td><td>" + esc(c.work_email || "") + "</td><td>" +
+          esc(c.mobile_phone || c.direct_phone || "") + (c.do_not_call ? " (do not call)" : "") + "</td></tr>";
+      }).join("") + "</tbody></table>" : "<p class=\"mut\">Nobody on file.</p>";
+      var hist = d.touches.length ? "<ul>" + d.touches.map(function (t) {
+        return "<li><b>" + esc(briefDate(t.occurred_at)) + "</b> · " + esc(t.direction === "inbound" ? "They: " : "You: ") + esc(t.touch_type) + (t.outcome ? " · " + esc(t.outcome) : "") + (t.notes ? "<br><span class=\"mut\">" + esc(t.notes) + "</span>" : "") + "</li>";
+      }).join("") + "</ul>" : "<p class=\"mut\">No touches recorded yet.</p>";
+      var news = d.signals.length ? "<ul>" + d.signals.map(function (s) { return "<li>" + esc(s.title) + " <span class=\"mut\">" + esc(s.source || "") + " · " + esc(briefDate(s.published_at)) + "</span></li>"; }).join("") + "</ul>" : "<p class=\"mut\">No news found.</p>";
+      var nb = d.neighbors.length ? "<table><thead><tr><th>Tenant</th><th>Suite</th><th>SF</th><th>Lease ends</th></tr></thead><tbody>" + d.neighbors.map(function (n) {
+        return "<tr><td>" + esc(n.company) + "</td><td>" + esc(n.suite || "") + "</td><td>" + plNum(n.sf_best) + "</td><td>" + esc(n.lease_expiration ? briefDate(n.lease_expiration) : "–") + "</td></tr>";
+      }).join("") + "</tbody></table>" : "<p class=\"mut\">No other tenants on file for this building.</p>";
+      var css = "@page{size:letter;margin:.6in}body{font:10pt/1.4 Helvetica,Arial,sans-serif;color:#14171C;margin:0;padding:24px;max-width:7.3in}" +
+        "h1{font-size:18pt;margin:0}h2{font-size:9pt;letter-spacing:.06em;text-transform:uppercase;color:#4E5661;border-bottom:1px solid #D5D9DE;padding-bottom:3px;margin:16px 0 6px}" +
+        ".sub{color:#4E5661;margin:2px 0 0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:3px 8px 3px 0;vertical-align:top;font-size:9.5pt}" +
+        ".kv th{width:1.6in;color:#4E5661;font-weight:500}thead th{font-size:8pt;color:#6B7480;border-bottom:1px solid #EBEDF0}.mut{color:#6B7480}" +
+        "ul{margin:0;padding-left:16px}li{margin:0 0 4px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}@media print{body{padding:0}}";
+      w.document.open();
+      w.document.write("<!doctype html><html><head><meta charset=\"utf-8\"><title>Brief — " + esc(p.company) + "</title><style>" + css + "</style></head><body>" +
+        "<h1>" + esc(p.company) + "</h1><p class=\"sub\">Meeting brief · " + esc(briefDate(new Date())) + " · figures are from your prospect records; estimates are marked</p>" +
+        "<div class=\"cols\"><div><h2>Their space</h2>" + facts + "</div><div><h2>The building</h2>" + bld + "</div></div>" +
+        "<h2>People</h2>" + people + "<h2>What’s happened so far</h2>" + hist + "<h2>News</h2>" + news + "<h2>Others in the building</h2>" + nb + "</body></html>");
+      w.document.close();
+    });
+  }
+  window.__bdPlWarm = plWarm; window.__bdPlMeeting = function (id) { S.pl.meetingFor = id; render(); };
+  window.__bdPlMeetingSave = plMeetingSave; window.__bdPlMeetingCancel = function () { S.pl.meetingFor = null; render(); };
+  window.__bdPlDeal = plDeal; window.__bdPlEnrich = plEnrich; window.__bdPlBrief = plBrief;
+
   window.__bdPlLoad = function () { S.pl.msg = null; loadPlist(true); };
   window.__bdPlFilter = function (f) { S.pl.filter = f; render(); };
   window.__bdPlSearch = function (v) { S.pl.q = v; render(); };
   window.__bdPlSel = function (id, on) { S.pl.sel[id] = !!on; render(); };
-  window.__bdPlAll = function (on) { plVisible().slice(0, 200).filter(function (r) { return plState(r) === "ready"; }).forEach(function (r) { S.pl.sel[r.tenancy_id] = !!on; }); render(); };
+  window.__bdPlAll = function (on) { plAllTargets(plVisible().slice(0, 200)).forEach(function (r) { S.pl.sel[r.tenancy_id] = !!on; }); render(); };
   window.__bdPlEnroll = plEnroll;
   window.__bdPlStop = plStop;
 

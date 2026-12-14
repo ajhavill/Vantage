@@ -24,3 +24,12 @@
 # state) into bd_queue for the BD Command Center's morning approval.
 [functions."bd-cadence"]
   schedule = "@daily"
+
+# Hourly reply check: a reply from someone in outreach stops their sequence and
+# puts a warm call on Today. Idle until the GMAIL_* variables are set.
+[functions."bd-replies"]
+  schedule = "@hourly"
+
+# Daily news check for companies in outreach (Google News RSS, 25 per run).
+[functions."bd-signals"]
+  schedule = "@daily"

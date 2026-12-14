@@ -7,6 +7,7 @@
 //   save — update an email draft's subject/body (no state change)
 //   send — email rows: send via Resend from RESEND_FROM/EMAIL_FROM, mark sent, advance
 //   done — call/mail rows: mark completed (call made / piece printed+mailed), advance
+//   done_many — { ids } mark a batch of letters printed and mailed (print batch)
 //   skip — mark skipped WITHOUT advancing (the touch stays owed; engine re-drafts
 //          it tomorrow unless the broker changes the contact in HubSpot)
 //
@@ -151,6 +152,24 @@ exports.handler = async (event) => {
       sent++;
     }
     return okJSON({ ok: true, sent: sent, failed: failed, remaining: Math.max(0, all.length - batch.length) });
+  }
+
+  // Print batch: mark a set of letters printed-and-mailed in one go. Only mail
+  // rows in this org that are still pending are touched; each one advances its
+  // person exactly as marking it individually would.
+  if (action === "done_many") {
+    const ids = (Array.isArray(body.ids) ? body.ids : []).filter((x) => /^[0-9a-f-]{36}$/i.test(String(x))).slice(0, 200);
+    if (!ids.length) return okJSON({ error: "No letters selected." });
+    const lr = await sb.rest("bd_queue?org_id=eq." + orgId + "&id=in.(" + ids.join(",") + ")&status=eq.pending&touch_type=eq.mail&select=*");
+    const letters = lr.data || [];
+    const steps = letters.length ? await loadSteps(orgId) : null;
+    let done = 0;
+    for (const r of letters) {
+      const adv = await advanceRow(r, steps);
+      const u = await patchQueue(r.id, { status: "done", sent_at: new Date().toISOString(), error: adv.advanced ? null : (adv.why || null) });
+      if (u.ok) done++;
+    }
+    return okJSON({ ok: true, done: done });
   }
 
   const qr = await sb.rest("bd_queue?id=eq." + encodeURIComponent(body.id || "") + "&select=*&limit=1");

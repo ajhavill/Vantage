@@ -734,6 +734,7 @@
 <script src="https://cdn.jsdelivr.net/npm/docxtemplater@3.50.0/build/docxtemplater.js"></script>
 <script src="assets/van.js"></script>
 <script src="assets/proposal-econ.js"></script>
+<script src="assets/proposal-check.js"></script>
 <script src="assets/model-engine.js"></script>
 <script src="assets/tour-plan.js"></script>
 <!-- market-spaces.js: only its pure window.MarketSpaces helpers are used here (the
@@ -4120,7 +4121,25 @@ window.DF = (function(){
     document.body.appendChild(a); a.click();
     setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
   }
+  // Pre-flight: read the tags the chosen template actually uses and warn before
+  // anything is merged if a value is missing or a tag isn't one Vantage fills.
+  // Returns true to go ahead. Finalizing uses confirm text that says the copy
+  // will be filed, since that one is the record of what was sent.
+  function proposalPreflight(ab, data, finalizing){
+    if(!window.ProposalCheck || !window.PizZip) return true;
+    var text='';
+    try{
+      var zip=new window.PizZip(ab);
+      Object.keys(zip.files).forEach(function(n){
+        if(/^word\/(document|header\d*|footer\d*)\.xml$/.test(n)) text+=' '+window.ProposalCheck.xmlToText(zip.file(n).asText());
+      });
+    }catch(e){ return true; }   // an unreadable template fails in the merge itself, with its own message
+    var msg=window.ProposalCheck.message(window.ProposalCheck.check(text, data));
+    if(!msg) return true;
+    return confirm(msg+'\n\n'+(finalizing?'Finalize and file it anyway?':'Download it anyway?')+'\n(Cancel to go back and fill these in.)');
+  }
   function fillTemplateDocx(ab, data, filename){
+    if(!proposalPreflight(ab, data, false)) return;
     var out; try{ out=mergeTemplateDocx(ab, data); }catch(e){ alert(e.message||String(e)); return; }
     saveBlob(out, (filename||'Proposal')+'.docx');
     aiToast('Saved “'+(filename||'Proposal')+'.docx” to your Downloads.');
@@ -4320,6 +4339,7 @@ window.DF = (function(){
         var data=buildMergeData(r, d, bldgName, r.draft_text, det, (prop&&prop.address)||'');
         var ab=await letterheadBytes();
         if(!ab){ btn.disabled=false; btn.textContent=orig; return; }
+        if(!proposalPreflight(ab, data, true)){ btn.disabled=false; btn.textContent=orig; return; }
         var blob=mergeTemplateDocx(ab, data);
         var name=safeName([((d&&d.client_name)||'Proposal')+' Proposal', safeName(bldgName), todayStamp()].filter(Boolean).join(' - '))+'.docx';
         var doc=await archiveProposalDoc(dealId, proposalId, blob, name,

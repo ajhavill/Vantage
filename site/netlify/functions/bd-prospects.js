@@ -8,12 +8,17 @@
 //            spreads start dates so `per_day` people begin each weekday,
 //            instead of a few hundred first letters all falling due at once.
 //   stop   — { enrollment_id } take someone out; their waiting touches are skipped
+//   warm   — { enrollment_id, reason, replied } mark warm; replied stops the sequence
+//   meeting— { enrollment_id, notes } log a meeting, stop the sequence, draft the follow-up
+//   brief  — { tenancy_id } everything on file, for the one-page meeting brief
+//   enrich — { tenancy_ids } look up a decision-maker in Lusha (uses credits)
 //
 // The service key bypasses Row-Level Security, so every query filters org_id.
 // Env: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY.
 
 const sb = require("./_sb");
 const bd = require("./_bd");
+const warm = require("./_warm");
 
 const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,7 +40,7 @@ async function list(orgId) {
     "sf_best,lease_expiration,months_to_expiry,expiry_window,est_commission,outreach_status,last_contact_date,contact_count,lease_dm";
   const [pr, er] = await Promise.all([
     sb.rest("prospect_pipeline?org_id=eq." + orgId + "&select=" + cols + "&order=est_commission.desc.nullslast,company.asc&limit=2000"),
-    sb.rest("prospect_enrollments?org_id=eq." + orgId + "&select=id,tenancy_id,company_id,contact_id,status,step,next_touch_date,warm&limit=5000")
+    sb.rest("prospect_enrollments?org_id=eq." + orgId + "&select=id,tenancy_id,company_id,contact_id,status,step,next_touch_date,warm,warm_reason&limit=5000")
   ]);
   if (!pr.ok) {
     return okJSON({ ok: false, missing: pr.status === 404, rows: [], enrollments: [],
@@ -111,6 +116,143 @@ async function stop(orgId, body) {
   return okJSON({ ok: true });
 }
 
+// One enrollment with the contact and company the warm logic needs.
+async function enrollment(orgId, id) {
+  if (!UUID.test(String(id || ""))) return null;
+  const r = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + id + "&select=" + encodeURIComponent(warm.ENR_SELECT) + "&limit=1");
+  return (r.data && r.data[0]) || null;
+}
+
+// Andrew marks someone warm himself (they called back, a referral, a hallway
+// conversation). replied=true also stops their sequence.
+async function markWarm(orgId, body) {
+  const enr = await enrollment(orgId, body.enrollment_id);
+  if (!enr) return okJSON({ error: "That person isn't in outreach." });
+  const replied = !!body.replied;
+  const out = await warm.markWarm(orgId, enr, {
+    reason: String(body.reason || (replied ? "Replied" : "Marked warm")).slice(0, 200), pause: replied, source: "manual", key: "manual",
+    touch: replied ? { type: "note", direction: "inbound", outcome: "replied", notes: String(body.reason || "") } : null
+  });
+  return okJSON(out.ok ? { ok: true, queued: out.queued } : { error: out.error });
+}
+
+// A meeting happened. The sequence stops, the meeting is logged, and a
+// follow-up email is drafted for approval on Today.
+async function meeting(orgId, body) {
+  const enr = await enrollment(orgId, body.enrollment_id);
+  if (!enr) return okJSON({ error: "That person isn't in outreach." });
+  const first = (enr.contact && (enr.contact.first_name || String(enr.contact.full_name || "").split(" ")[0])) || "there";
+  const co = bd.plainCompanyName(enr.company && enr.company.name) || "your company";
+  const notes = String(body.notes || "").trim().slice(0, 2000);
+  const out = await warm.markWarm(orgId, enr, {
+    reason: "Meeting held", pause: true, status: "meeting", call: false, source: "manual", key: "meeting", label: "Meeting follow-up",
+    email: {
+      subject: "Good meeting today — next steps for " + co,
+      body: "Hi " + first + ",\n\nThank you for the time today. To recap what we covered:\n\n" +
+        (notes ? notes.split(/\n+/).map((l) => "- " + l.trim()).join("\n") : "- [what they told you about the space, timing and what isn't working]") +
+        "\n\nNext steps on my side:\n- A market survey of the options that fit " + co + "\n- A read on where your landlord has room to move\n\n" +
+        "I'll have both to you by [day]. If anything changes on your end before then, call me directly.\n\nAndrew Havill",
+      signal_note: notes || null
+    },
+    touch: { type: "meeting", direction: "outbound", outcome: "meeting held", notes: notes }
+  });
+  if (!out.ok) return okJSON({ error: out.error });
+  await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + enr.id, { method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ meeting_at: new Date().toISOString() }) });
+  return okJSON({ ok: true, company: (enr.company && enr.company.name) || null, drafted: out.queued > 0 });
+}
+
+// Everything on file about one tenancy, for the one-page meeting brief.
+async function brief(orgId, body) {
+  const id = String(body.tenancy_id || "");
+  if (!UUID.test(id)) return okJSON({ error: "Missing prospect." });
+  const pr = await sb.rest("prospect_pipeline?org_id=eq." + orgId + "&tenancy_id=eq." + id + "&select=*&limit=1");
+  const p = pr.data && pr.data[0];
+  if (!p) return okJSON({ error: "Prospect not found." });
+  const [cr, tr, sr, nr, br] = await Promise.all([
+    sb.rest("prospect_contacts?org_id=eq." + orgId + "&company_id=eq." + p.company_id + "&select=full_name,title,is_lease_dm,work_email,mobile_phone,direct_phone,linkedin_url,alma_mater,do_not_call&order=is_lease_dm.desc,created_at.asc"),
+    sb.rest("prospect_touches?org_id=eq." + orgId + "&company_id=eq." + p.company_id + "&select=touch_type,direction,occurred_at,outcome,notes&order=occurred_at.desc&limit=25"),
+    sb.rest("prospect_signals?org_id=eq." + orgId + "&company_id=eq." + p.company_id + "&select=title,url,source,published_at&order=published_at.desc&limit=8"),
+    sb.rest("prospect_pipeline?org_id=eq." + orgId + "&building_id=eq." + p.building_id + "&tenancy_id=neq." + id + "&select=company,suite,sf_best,lease_expiration,classification&order=sf_best.desc.nullslast&limit=12"),
+    sb.rest("prospect_buildings?org_id=eq." + orgId + "&id=eq." + p.building_id + "&select=address,city,state,zip,submarket,building_class,rba_sf,year_built,floors,pct_leased,vacant_sf,asking_rent,true_owner,recorded_owner,landlord_rep&limit=1")
+  ]);
+  return okJSON({ ok: true, prospect: p, building: (br.data && br.data[0]) || null, contacts: cr.data || [], touches: tr.data || [],
+    signals: sr.ok ? (sr.data || []) : [], neighbors: nr.data || [] });
+}
+
+/* ---- contact lookup (Lusha) ----
+ * For companies with nobody on file: search Lusha for people at the company,
+ * keep the best-ranked decision-maker (see _bd.titleRank), reveal their email
+ * and phone, and save them as a prospect contact. Lusha charges credits per
+ * search result and per revealed field, so this runs only when asked, for at
+ * most 10 companies per call, one person per company.
+ * Env: LUSHA_API_KEY (Netlify only). API: docs.lusha.com, v3. */
+async function lusha(path, payload) {
+  const res = await fetch("https://api.lusha.com/v3/" + path, {
+    method: "POST", headers: { api_key: process.env.LUSHA_API_KEY, "Content-Type": "application/json" }, body: JSON.stringify(payload)
+  });
+  const j = await res.json().catch(() => ({}));
+  return { status: res.status, ok: res.ok, data: j };
+}
+function lushaError(r) {
+  if (r.status === 401) return "Lusha rejected the API key.";
+  if (r.status === 402) return "Lusha is out of credits.";
+  if (r.status === 403) return "Lusha says this account can't use its API (v3 not enabled).";
+  if (r.status === 429) return "Lusha's rate limit was hit — try again in a minute.";
+  return "Lusha error " + r.status + ": " + String((r.data && r.data.message) || "").slice(0, 120);
+}
+async function enrich(orgId, body) {
+  if (!process.env.LUSHA_API_KEY) return okJSON({ error: "Contact lookup isn't connected yet (LUSHA_API_KEY)." });
+  const ids = (Array.isArray(body.tenancy_ids) ? body.tenancy_ids : []).filter((x) => UUID.test(String(x))).slice(0, 10);
+  if (!ids.length) return okJSON({ error: "Pick at least one company." });
+  const tr = await sb.rest("prospect_tenancies?org_id=eq." + orgId + "&id=in.(" + ids.join(",") + ")&select=id,company_id,company:prospect_companies(name,domain)");
+  const seen = {}, found = [], missed = [];
+  let credits = 0;
+  for (const t of (tr.data || [])) {
+    if (seen[t.company_id]) continue; seen[t.company_id] = true;
+    const name = (t.company && t.company.name) || "";
+    const domain = t.company && t.company.domain;
+    const s = await lusha("contacts/prospecting", {
+      pagination: { page: 0, size: 25 },
+      filters: { companies: { include: domain ? { domains: [domain] } : { names: [name] } } },
+      options: { excludeDnc: false }
+    });
+    if (!s.ok) return okJSON({ error: lushaError(s), found: found, missed: missed, credits: credits });
+    credits += (s.data.billing && s.data.billing.creditsCharged) || 0;
+    // without a domain, a name search can return another company: keep only exact-name matches
+    const want = bd.plainCompanyName(name).toLowerCase();
+    const people = (s.data.results || []).filter((x) => x && x.id && !x.error &&
+      (domain || bd.plainCompanyName(x.company && x.company.name).toLowerCase() === want));
+    people.sort((a, b) => bd.titleRank(b.jobTitle && b.jobTitle.title) - bd.titleRank(a.jobTitle && a.jobTitle.title));
+    const best = people[0];
+    if (!best || bd.titleRank(best.jobTitle && best.jobTitle.title) < 2) { missed.push({ company: name, why: people.length ? "no decision-maker found" : "no match in Lusha" }); continue; }
+    const e = await lusha("contacts/enrich", { ids: [String(best.id)], reveal: ["emails", "phones"] });
+    if (!e.ok) return okJSON({ error: lushaError(e), found: found, missed: missed, credits: credits });
+    credits += (e.data.billing && e.data.billing.creditsCharged) || 0;
+    const c = (e.data.results || [])[0] || {};
+    const emails = c.emails || [], phones = c.phones || [];
+    const work = emails.filter((x) => x.type === "work")[0] || emails[0];
+    const mobile = phones.filter((x) => x.type === "mobile")[0];
+    const direct = phones.filter((x) => x.type === "direct" || x.type === "work")[0];
+    const full = c.fullName || ((c.firstName || best.firstName || "") + " " + (c.lastName || best.lastName || "")).trim();
+    if (!full) { missed.push({ company: name, why: "Lusha returned no name" }); continue; }
+    const title = (c.jobTitle && c.jobTitle.title) || (best.jobTitle && best.jobTitle.title) || null;
+    const ins = await sb.rest("prospect_contacts", {
+      method: "POST", headers: JSON_MIN,
+      body: JSON.stringify({
+        org_id: orgId, company_id: t.company_id, full_name: full, first_name: c.firstName || best.firstName || null, last_name: c.lastName || best.lastName || null,
+        title: title, is_lease_dm: bd.titleRank(title) >= 4, seniority: (c.jobTitle && c.jobTitle.seniority) || null,
+        work_email: (work && work.email) || null, email_confidence: (work && work.confidence) || null,
+        mobile_phone: (mobile && mobile.number) || null, direct_phone: (direct && direct.number) || null,
+        do_not_call: phones.length > 0 && phones.every((x) => x.doNotCall === true),
+        linkedin_url: (c.socialLinks && c.socialLinks.linkedin) || null, source: "lusha", ext_ref: "lusha:" + best.id
+      })
+    });
+    if (!ins.ok) { missed.push({ company: name, why: "couldn't save (" + ins.status + ")" }); continue; }
+    found.push({ company: name, contact: full, title: title, email: !!(work && work.email), phone: !!(mobile || direct) });
+  }
+  return okJSON({ ok: true, found: found, missed: missed, credits: credits });
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
@@ -124,6 +266,10 @@ exports.handler = async (event) => {
   if (action === "list") return list(orgId);
   if (action === "enroll") return enroll(orgId, body);
   if (action === "stop") return stop(orgId, body);
+  if (action === "warm") return markWarm(orgId, body);
+  if (action === "meeting") return meeting(orgId, body);
+  if (action === "brief") return brief(orgId, body);
+  if (action === "enrich") return enrich(orgId, body);
   return okJSON({ error: "Unknown action." });
 };
 
