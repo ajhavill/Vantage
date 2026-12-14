@@ -15,6 +15,7 @@
 //
 // Org scope is enforced in code from the broker's profile (service_role bypasses RLS).
 
+const crypto = require("crypto");
 const { configured, rest, userFromToken } = require("./_sb");
 const CompsMath = require("../../public/assets/comps-math.js");
 
@@ -60,7 +61,7 @@ function normalizeComp(raw) {
     suite: s(raw.suite, 80),
     rsf: nn(raw.rsf),
     execution_date: parseDate(raw.execution_date),
-    term_months: raw.term_months == null ? null : Math.round(n(raw.term_months) || 0),
+    term_months: n(raw.term_months) == null ? null : Math.round(n(raw.term_months)),
     face_rate: nn(raw.face_rate),
     escalation: escalation,
     free_rent_months: nn(raw.free_rent_months),
@@ -214,24 +215,91 @@ async function handleDelete(body, orgId) {
   return json(200, { ok: true });
 }
 
+// Stable identity of a CSV-imported comp, so re-importing the same file doesn't
+// duplicate it: building + suite + tenant + execution date + RSF.
+function csvExternalId(rec) {
+  const norm = (v) => (v == null ? "" : String(v).trim().toLowerCase().replace(/\s+/g, " "));
+  const key = [norm(rec.building_name) + "@" + norm(rec.address), norm(rec.suite), norm(rec.tenant),
+    norm(rec.execution_date), rec.rsf == null ? "" : String(Number(rec.rsf))].join("|");
+  return "csv1-" + crypto.createHash("sha1").update(key, "utf8").digest("hex").slice(0, 32);
+}
+
+// Which of the required economics a normalized comp is missing.
+function missingTerms(rec) {
+  const miss = [];
+  if (!(rec.rsf > 0)) miss.push("rsf");
+  if (!(rec.term_months > 0)) miss.push("term_months");
+  if (rec.face_rate == null) miss.push("face_rate");
+  return miss;
+}
+
 async function handleImport(body, orgId, user) {
   const rows = Array.isArray(body.comps) ? body.comps : [];
   if (!rows.length) return json(400, { error: "No rows to import." });
   if (rows.length > 1000) return json(400, { error: "Too many rows in one import (max 1000)." });
 
-  const recs = rows.map(function (raw) {
+  const incomplete = [];   // { row, missing[] } — imported, but with no metrics
+  const duplicates = [];   // row numbers repeated within this file
+  const seen = new Set();
+  const recs = [];
+  rows.forEach(function (raw, i) {
+    const rowNo = i + 1; // 1-based data row (row 1 = first row under the header)
     const rec = normalizeComp(raw);
     rec.org_id = orgId;
     rec.created_by = user.id;
     if (rec.source === "manual") rec.source = "import";
-    return rec;
+    if (!rec.external_id || !/^[\w.:-]+$/.test(rec.external_id) || !rec.external_source) {
+      rec.external_source = "csv"; rec.external_id = csvExternalId(rec);
+    }
+    const key = (rec.external_source || "") + ":" + rec.external_id;
+    if (seen.has(key)) { duplicates.push(rowNo); return; }
+    seen.add(key);
+    const miss = missingTerms(rec);
+    if (miss.length) incomplete.push({ row: rowNo, missing: miss, building: rec.building_name || rec.address || null });
+    rec._row = rowNo;
+    recs.push(rec);
   });
-  const ins = await rest("comps", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Prefer: "return=representation" },
-    body: JSON.stringify(recs)
+
+  // The unique index (org_id, external_source, external_id) is PARTIAL (where
+  // external_id is not null), which PostgREST's on_conflict cannot target — so
+  // look the ids up first and skip the comps that are already in the table.
+  const existing = new Set();
+  const bySrc = {};
+  recs.forEach((r) => { (bySrc[r.external_source || ""] = bySrc[r.external_source || ""] || []).push(r.external_id); });
+  for (const src of Object.keys(bySrc)) {
+    const ids = bySrc[src];
+    for (let k = 0; k < ids.length; k += 100) {
+      const chunk = ids.slice(k, k + 100);
+      const q = "comps?org_id=eq." + encodeURIComponent(orgId) +
+        "&external_source=eq." + encodeURIComponent(src) +
+        "&external_id=in.(" + chunk.map(encodeURIComponent).join(",") + ")&select=external_id";
+      const r = await rest(q);
+      if (!r.ok) return json(500, { error: "Import failed: " + (r.text || r.status) });
+      (Array.isArray(r.data) ? r.data : []).forEach((x) => existing.add(src + ":" + x.external_id));
+    }
+  }
+  const skipped = [];
+  const fresh = recs.filter((r) => {
+    if (existing.has((r.external_source || "") + ":" + r.external_id)) { skipped.push(r._row); return false; }
+    return true;
   });
-  if (!ins.ok) return json(500, { error: "Import failed: " + (ins.text || ins.status) });
-  const saved = Array.isArray(ins.data) ? ins.data : [];
-  return json(200, { ok: true, imported: saved.length, comps: saved });
+  const incompleteNew = incomplete.filter((x) => skipped.indexOf(x.row) < 0);
+  fresh.forEach((r) => { delete r._row; });
+
+  let saved = [];
+  if (fresh.length) {
+    const ins = await rest("comps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+      body: JSON.stringify(fresh)
+    });
+    if (!ins.ok) return json(500, { error: "Import failed: " + (ins.text || ins.status) });
+    saved = Array.isArray(ins.data) ? ins.data : [];
+  }
+  return json(200, {
+    ok: true, imported: saved.length, comps: saved,
+    skipped_existing: skipped.length, skipped_rows: skipped,
+    duplicate_rows: duplicates,
+    incomplete: incompleteNew
+  });
 }

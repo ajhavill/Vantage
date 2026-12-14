@@ -224,6 +224,9 @@
   var buildingId = qp('b');
   var dealId = qp('deal');
   var STATIC_PHOTOS = [], STATIC_PLANS = [], theBuilding = null, isBroker = false;
+  // canManage: a firm-side broker (profile has an org and role isn't 'client').
+  // A client-portal user is signed in too, but must not get "Manage media".
+  var canManage = false;
 
   // Back always returns to the originating deal (openDeal reads ?deal= on load),
   // falling back to browser history, then the pipeline.
@@ -357,6 +360,12 @@
     });
   }
 
+  // "Available spaces" with no suites on file: say so instead of an empty heading.
+  function suitesEmptyState(){
+    var el = $('dSuites');
+    if(el && !el.children.length && !el.textContent.trim()) el.innerHTML = '<div class="tn-empty">No available spaces listed.</div>';
+  }
+
   // Re-fetch, re-merge onto the static JSON media, and re-paint the dossier + manager.
   function refresh(){
     return fetchMedia().then(function(m){
@@ -364,6 +373,7 @@
         theBuilding.photos = STATIC_PHOTOS.concat(m.photos);
         theBuilding.floorplans = STATIC_PLANS.concat(m.plans);
         VV.openDossier(buildingId);                 // re-render hero + media band with merged media
+        suitesEmptyState();
         VV.invalidateMap && setTimeout(function(){ VV.invalidateMap(); }, 120);
       }
       renderBrochures(m.brochures);
@@ -381,8 +391,8 @@
   var _seq = 0;
   function uniq(){ _seq++; return (performance && performance.now ? Math.floor(performance.now()) : _seq) + '-' + _seq; }
 
-  function uploadFiles(kind, files, label, btn){
-    if(!sb || !isBroker){ setStatus('You must be signed in to upload.', true); return; }
+  function uploadFiles(kind, files, label, btn, clearEls){
+    if(!sb || !canManage){ setStatus('Only brokers can upload media.', true); return; }
     if(!files || !files.length){ setStatus('Choose a file first.', true); return; }
     btn.disabled = true;
     var arr = Array.prototype.slice.call(files);
@@ -392,6 +402,8 @@
       if(i >= arr.length){
         setStatus('Uploaded ✓');
         btn.disabled = false;
+        (clearEls || []).forEach(function(el){ if(el) el.value = ''; }); // ready for the next upload
+
         refresh();
         return;
       }
@@ -411,7 +423,7 @@
   }
 
   function removeMedia(id, path, btn){
-    if(!sb) return;
+    if(!sb || !canManage) return;
     btn.disabled = true; setStatus('Removing…');
     sb.from('building_media').delete().eq('id', id)
       .then(function(res){ if(res.error) throw res.error; if(path) return sb.storage.from(BUCKET).remove([path]); })
@@ -424,9 +436,9 @@
     $('bdManage').addEventListener('click', function(){ scrim.classList.add('open'); setStatus(''); refresh(); });
     $('mmClose').addEventListener('click', function(){ scrim.classList.remove('open'); });
     scrim.addEventListener('click', function(e){ if(e.target===scrim) scrim.classList.remove('open'); });
-    $('upPhotosBtn').addEventListener('click', function(){ uploadFiles('photo', $('upPhotos').files, null, this); });
-    $('upPlansBtn').addEventListener('click', function(){ uploadFiles('floorplan', $('upPlans').files, $('upPlansLabel').value.trim(), this); });
-    $('upBrochureBtn').addEventListener('click', function(){ uploadFiles('brochure', $('upBrochure').files, $('upBrochureLabel').value.trim(), this); });
+    $('upPhotosBtn').addEventListener('click', function(){ uploadFiles('photo', $('upPhotos').files, null, this, [$('upPhotos')]); });
+    $('upPlansBtn').addEventListener('click', function(){ uploadFiles('floorplan', $('upPlans').files, $('upPlansLabel').value.trim(), this, [$('upPlans'), $('upPlansLabel')]); });
+    $('upBrochureBtn').addEventListener('click', function(){ uploadFiles('brochure', $('upBrochure').files, $('upBrochureLabel').value.trim(), this, [$('upBrochure'), $('upBrochureLabel')]); });
   }
 
   if(!buildingId){ fail("No building specified."); return; }
@@ -434,8 +446,16 @@
 
   // Is a broker signed in? (session persists across the origin from deals.html)
   sb.auth.getSession()
-    .then(function(r){ isBroker = !!(r && r.data && r.data.session); })
-    .catch(function(){ isBroker = false; })
+    .then(function(r){
+      var sess = r && r.data && r.data.session;
+      isBroker = !!sess;
+      if(!sess || !sess.user) return;
+      // Only a broker profile (role not 'client', org set) may manage media.
+      return sb.from('profiles').select('role,org_id').eq('id', sess.user.id).maybeSingle()
+        .then(function(p){ var pr = p && p.data; canManage = !!(pr && pr.org_id && pr.role !== 'client'); })
+        .catch(function(){ canManage = false; });
+    })
+    .catch(function(){ isBroker = false; canManage = false; })
     .then(function(){
       return fetch('vantage-data.json', { cache: 'no-store' });
     })
@@ -452,11 +472,12 @@
       sec.style.display = 'block';
       sec.classList.add('show');
       VV.openDossier(buildingId);
+      suitesEmptyState();
       VV.invalidateMap && setTimeout(function(){ VV.invalidateMap(); }, 120);
       var nm = b.name || 'Building';
       document.title = 'Vantage — ' + nm;
       $('bdCrumb').textContent = nm + (b.submarket ? '  ·  ' + b.submarket : '');
-      if(isBroker){ $('bdManage').style.display = 'inline-flex'; wireManager(); }
+      if(canManage){ $('bdManage').style.display = 'inline-flex'; wireManager(); }
       refresh();     // pulls uploaded media (if broker) and merges it in
     })
     .catch(function(e){ fail("Couldn't load building data. " + (e.message || e)); });

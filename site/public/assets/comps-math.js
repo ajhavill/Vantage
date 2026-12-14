@@ -89,11 +89,16 @@
 
   // Whole-premises base rent for month m (1-based), $0 during the front-loaded
   // free-rent window. Escalations step at each 12-month lease-year boundary.
+  // Fractional free rent abates partially: with 2.5 months free, months 1–2 are
+  // $0 and month 3 pays half (1 − 0.5) of its rent.
   function monthlyBaseRent(comp, m) {
-    var free = Math.max(0, Math.round(num(comp.free_rent_months, 0)));
-    if (m <= free) return 0;
+    var free = Math.max(0, num(comp.free_rent_months, 0));
+    var whole = Math.floor(free), frac = free - whole;
+    if (m <= whole) return 0;
     var rsf = num(comp.rsf, 0);
-    return annualRateForYear(comp, leaseYearOfMonth(m)) * rsf / 12;
+    var rent = annualRateForYear(comp, leaseYearOfMonth(m)) * rsf / 12;
+    if (m === whole + 1 && frac > 0) return rent * (1 - frac);
+    return rent;
   }
 
   // Average annual base rent per RSF over the term (escalations weighted by months;
@@ -158,9 +163,28 @@
     return levelMonthly * 12 / rsf;           // annualized $/RSF/yr
   }
 
-  // Compute all three metrics at once. Returns numbers rounded to cents.
+  // True when the comp carries the three inputs every metric depends on:
+  // a positive RSF, a positive term, and a face rate.
+  function hasRequiredTerms(comp) {
+    comp = comp || {};
+    var isNum = function (v) {
+      if (v === null || v === undefined || v === "") return false;
+      var x = typeof v === "number" ? v : parseFloat(v);
+      return isFinite(x);
+    };
+    return isNum(comp.rsf) && parseFloat(comp.rsf) > 0 &&
+      isNum(comp.term_months) && parseFloat(comp.term_months) > 0 &&
+      isNum(comp.face_rate);
+  }
+
+  // Compute all three metrics at once. Returns numbers rounded to cents, or all
+  // null when RSF, term or face rate is missing (an incomplete comp must not
+  // produce a bogus number that feeds market checks).
   function computeMetrics(comp, discountAnnualPct) {
     var round2 = function (x) { return Math.round(x * 100) / 100; };
+    if (!hasRequiredTerms(comp)) {
+      return { face_rate_psf: null, total_occupancy_cost_psf: null, net_effective_rent_psf: null };
+    }
     return {
       face_rate_psf: round2(faceRatePSF(comp)),
       total_occupancy_cost_psf: round2(totalOccupancyCostPSF(comp)),
@@ -178,6 +202,7 @@
     totalOccupancyCostPSF: totalOccupancyCostPSF,
     annuityFactor: annuityFactor,
     netEffectiveRentPSF: netEffectiveRentPSF,
+    hasRequiredTerms: hasRequiredTerms,
     computeMetrics: computeMetrics
   };
 });

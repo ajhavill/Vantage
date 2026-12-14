@@ -100,5 +100,28 @@ approx("metrics.total_occupancy_cost_psf", mtr.total_occupancy_cost_psf, 36.00, 
   console.log("  " + (ok ? "PASS " : "FAIL ") + "metrics.net_effective_rent_psf ≈ 20.26  (got " + mtr.net_effective_rent_psf + ")");
 })();
 
+// -------------------------------------------------------------------------
+// 6. Fractional free rent abates partially (not rounded to whole months)
+// -------------------------------------------------------------------------
+// 60 mo · $36 · 2.5 months free · 0% → 36 − 36 × 2.5/60 = $34.50
+console.log("\n[6] Fractional free rent");
+var comp6 = { rsf: 10000, term_months: 60, face_rate: 36, escalation: { type: "none" }, free_rent_months: 2.5 };
+approx("NER 2.5 mo free @0%", M.computeMetrics(comp6, 0).net_effective_rent_psf, 34.50, 0.0001);
+approx("month 3 pays half", M.monthlyBaseRent(comp6, 3), 36 * 10000 / 12 / 2, 0.0001);
+approx("NER 0.4 mo free @0%", M.computeMetrics({ rsf: 10000, term_months: 60, face_rate: 36, free_rent_months: 0.4 }, 0).net_effective_rent_psf, 36 - 36 * 0.4 / 60, 0.005);
+
+// -------------------------------------------------------------------------
+// 7. Missing RSF / term / face rate → null metrics (no bogus NER)
+// -------------------------------------------------------------------------
+console.log("\n[7] Incomplete comps");
+[["term", { rsf: 10000, term_months: null, face_rate: 36, ti_allowance_psf: 50 }],
+ ["face", { rsf: 10000, term_months: 60, face_rate: null, ti_allowance_psf: 50 }],
+ ["rsf", { rsf: null, term_months: 60, face_rate: 36 }]].forEach(function (c) {
+  var m = M.computeMetrics(c[1]);
+  var ok = m.net_effective_rent_psf === null && m.face_rate_psf === null && m.total_occupancy_cost_psf === null;
+  (ok ? passed++ : failed++);
+  console.log("  " + (ok ? "PASS " : "FAIL ") + "missing " + c[0] + " → null metrics  (got " + JSON.stringify(m) + ")");
+});
+
 console.log("\n" + (failed ? "✗ " : "✓ ") + passed + " passed, " + failed + " failed\n");
 process.exit(failed ? 1 : 0);
