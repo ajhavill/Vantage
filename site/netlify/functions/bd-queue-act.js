@@ -196,7 +196,17 @@ exports.handler = async (event) => {
     // and never a row this same Approve-all already tried (`tried`, from the UI)
     const tried = {};
     (Array.isArray(body.tried) ? body.tried : []).slice(0, 1000).forEach((x) => { tried[String(x)] = true; });
-    const all = (pendR.data || []).concat((failR.data || []).filter((r) => !tried[r.id]));
+    // A failed email is retried only while its person is still active in outreach:
+    // someone who replied, was stopped or finished since must never get it. Failed
+    // HubSpot-roster rows (no enrollment) are left for the broker, as before.
+    let retry = (failR.data || []).filter((r) => !tried[r.id] && r.enrollment_id);
+    if (retry.length) {
+      const ids = Array.from(new Set(retry.map((r) => r.enrollment_id))).filter((x) => /^[0-9a-f-]{36}$/i.test(String(x)));
+      const er = ids.length ? await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=in.(" + ids.join(",") + ")&status=eq.active&select=id") : { ok: true, data: [] };
+      const live = {}; (er.ok && Array.isArray(er.data) ? er.data : []).forEach((e) => { live[e.id] = true; });
+      retry = er.ok ? retry.filter((r) => live[r.enrollment_id]) : [];
+    }
+    const all = (pendR.data || []).concat(retry);
     const batch = all.slice(0, 15);
     const steps = batch.length ? await loadSteps(orgId) : null;
     let sent = 0; const failed = [];

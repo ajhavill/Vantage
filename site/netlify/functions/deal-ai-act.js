@@ -227,7 +227,7 @@ exports.handler = async (event) => {
       const rentChk = [["base_rent_psf", "base rent"], ["opex_psf", "opex"]];
       for (let i = 0; i < rentChk.length; i++) {
         const k = rentChk[i][0], f = F[k];
-        if (f.v != null && (f.yearly || (k === "base_rent_psf" && f.v > 15))) {
+        if (f.v != null && (f.yearly || (k === "base_rent_psf" && f.v > 15 && p.rent_period !== "month"))) {
           return okJSON({ error: "The " + rentChk[i][1] + " of $" + f.v + "/SF looks like a YEARLY rate. Rounds are stored per MONTH ($" + (f.v / 12).toFixed(2) + "/SF/mo if it's yearly). Tell Van which it is and confirm again. Nothing was logged." });
         }
       }

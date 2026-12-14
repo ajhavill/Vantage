@@ -220,7 +220,8 @@ async function handleDelete(body, orgId) {
 function csvExternalId(rec) {
   const norm = (v) => (v == null ? "" : String(v).trim().toLowerCase().replace(/\s+/g, " "));
   const key = [norm(rec.building_name) + "@" + norm(rec.address), norm(rec.suite), norm(rec.tenant),
-    norm(rec.execution_date), rec.rsf == null ? "" : String(Number(rec.rsf))].join("|");
+    norm(rec.execution_date), rec.rsf == null ? "" : String(Number(rec.rsf)),
+    rec.face_rate == null ? "" : String(Number(rec.face_rate)), rec.term_months == null ? "" : String(Number(rec.term_months))].join("|");
   return "csv1-" + crypto.createHash("sha1").update(key, "utf8").digest("hex").slice(0, 32);
 }
 

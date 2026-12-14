@@ -208,14 +208,8 @@ exports.handler = async (event) => {
   const user = await sb.brokerFromToken(body.token);
   if (!user) {
     console.log("market-report-extract: unauthorized");
-    // The job id is known, so mark the job (only if still queued — never
-    // overwrite a finished one) instead of leaving the browser polling forever.
-    try {
-      await sb.rest("market_report_extracts?id=eq." + encodeURIComponent(jobId) + "&status=eq.queued", {
-        method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-        body: JSON.stringify({ status: "error", error: "Your session expired before the report could be read — sign in again and re-import.", pdf_b64: null, src_text: null })
-      });
-    } catch (e) { /* best-effort */ }
+    // No write here: without a proven sign-in we can't know whose job this is.
+    // The browser gives up on a queued job after 10 minutes and says so.
     return { statusCode: 401, body: "unauthorized" };
   }
 

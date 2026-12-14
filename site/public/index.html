@@ -1379,6 +1379,7 @@
     document.getElementById('portfolioView').style.display='none';
     document.getElementById('competitionView').classList.remove('show');
     document.getElementById('detailView').classList.add('show');
+    document.getElementById('detailView').setAttribute('data-bid', curB.id);   // lets the spaces panel use the real building, not a name match
     setNav('portfolio'); setPriobar(true);
     document.getElementById('crumb').innerHTML='Santa Monica · <b>'+curB.name+'</b>';
     document.getElementById('dsrName').textContent=curB.name;

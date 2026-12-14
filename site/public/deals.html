@@ -4090,7 +4090,7 @@ window.DF = (function(){
     // Suite/Ste/# part to the suite rather than the city.
     var out={street:'', city:'', state_zip:'', suite:''};
     var parts=String(a||'').split(',').map(function(x){ return x.trim(); }).filter(Boolean);
-    parts=parts.filter(function(p){ if(/^(suite|ste\.?|#|unit|floor)\s*\S+/i.test(p)){ out.suite=p.replace(/^(suite|ste\.?|#|unit)\s*/i,''); return false; } return true; });
+    parts=parts.filter(function(p){ if(/^(?:(?:suite|ste\.?|unit|floor)\s+|#\s*)\S/i.test(p)){ out.suite=p.replace(/^(?:(?:suite|ste\.?|unit)\s+|#\s*)/i,''); return false; } return true; });
     if(parts.length>=1) out.street=parts[0];
     var rest=parts.slice(1).join(', ');
     var m=rest.match(/^(.*?)[,\s]+([A-Z]{2})[,\s]*(\d{5}(?:-\d{4})?)?\s*$/);
@@ -5253,7 +5253,8 @@ window.DF = (function(){
   function abstractTermMonths(a){
     if(!a||!a.commencement_date||!a.expiration_date) return 60;
     var c=String(a.commencement_date).slice(0,10).split('-').map(Number), e=String(a.expiration_date).slice(0,10).split('-').map(Number);
-    var m=(e[0]-c[0])*12+(e[1]-c[1])+(e[2]>=c[2]-1?1:0);
+    // a lease runs through the day before its anniversary: move expiration one day on, then count whole months
+    var x=new Date(Date.UTC(e[0],e[1]-1,e[2]+1)); var m=(x.getUTCFullYear()-c[0])*12+(x.getUTCMonth()+1-c[1])-(x.getUTCDate()<c[2]?1:0);
     return m>0?m:60;
   }
   function syncDealModel(dealId, proposals, rounds, abstract){

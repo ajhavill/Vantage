@@ -273,7 +273,7 @@ exports.handler = async (event) => {
   const user = await sb.brokerFromToken(body.token);
   if (!user) {
     console.log("bd-directory-scan: unauthorized");
-    await failQueued("Your sign-in expired before the scan started. Sign in again and retry.");
+    // no write without a proven sign-in; a stuck scan shows Retry / Delete after 20 minutes
     return { statusCode: 401, body: "unauthorized" };
   }
 
