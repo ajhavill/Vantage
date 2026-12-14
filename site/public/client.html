@@ -220,7 +220,7 @@
         </div>
         <div class="sub" id="landSub"></div>
         <div id="landCards"></div>
-        <div class="cv-disc"><b>What's real:</b> every amenity, rating, and walk distance is pulled from live Google Places. <b>Illustrative:</b> available suites and asking rents are sample figures for discussion — your broker will confirm current terms.</div>
+        <div class="cv-disc" id="cvDisc"><b>What's real:</b> every amenity, rating, and walk distance is pulled from live Google Places. <b>Illustrative:</b> available suites and asking rents are sample figures for discussion — your broker will confirm current terms.</div>
       </div>
       <div class="cv-land-map"><div id="landMap"></div>
         <div class="maptag"><span><i style="background:var(--building)"></i>Building</span><span>tap a marker to open</span></div>
@@ -389,6 +389,13 @@
       ? n+' building'+(n===1?'':'s')+' in your market survey. Open any one for current availability, floor plans, photos, and the neighborhood.'
       : n+' building'+(n===1?'':'s')+' selected for you across Santa Monica. Open any one for spaces, rents, the neighborhood, and a walkable-amenity map.';
     document.title='Vantage — prepared for '+(c.name||'you');
+    // a market survey carries the broker's real tracked availability, not sample figures:
+    // don't label it "Sample" or call its suites illustrative
+    if(PKG.preset==='survey'){
+      [].forEach.call(document.querySelectorAll('.sample-tag'),function(t){ t.style.display='none'; });
+      var dsc=document.getElementById('cvDisc');
+      if(dsc) dsc.innerHTML='<b>What\'s real:</b> every amenity, rating, and walk distance is pulled from live Google Places, and availability comes from current market listings. Your broker will confirm terms before anything is signed.';
+    }
     // only show the Commute tab if the broker baked a read-only analysis into this package
     var hasCommute=!!(PKG.bakedCommute && PKG.bakedCommute.buildings && PKG.bakedCommute.buildings.length);
     var cbtn=document.querySelector('#cvNav button[data-v="commute"]'); if(cbtn) cbtn.style.display=hasCommute?'':'none';
