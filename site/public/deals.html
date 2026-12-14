@@ -3851,7 +3851,7 @@ window.DF = (function(){
   }
 
   function wireLandlordRead(dealId, proposalId){
-    var picked=null;
+    var picked=null, pickedPath=null;
     $('f_lr_file').addEventListener('click', function(){
       var inp=document.createElement('input');
       inp.type='file'; inp.accept='.pdf,.docx,application/pdf';
@@ -3859,7 +3859,7 @@ window.DF = (function(){
         var f=inp.files&&inp.files[0]; if(!f) return;
         if(!/\.(pdf|docx)$/i.test(f.name)){ alert('Pick a PDF or a Word .docx — for anything else, paste the text instead.'); return; }
         if(f.size>15*1024*1024){ alert('File too large — 15MB max.'); return; }
-        picked=f; $('f_lr_name').textContent=f.name;
+        picked=f; pickedPath=null; $('f_lr_name').textContent=f.name;
       };
       inp.click();
     });
@@ -3877,12 +3877,17 @@ window.DF = (function(){
         if(picked){
           // Keep the original file on the deal either way — it's the source of
           // truth the broker verifies the extracted round against.
-          var safe=picked.name.replace(/[^A-Za-z0-9._-]/g,'_');
-          var path=dealId+'/'+randSlug(8)+'_'+safe;   // first folder = deal_id → storage RLS scopes by it
-          var up=await sb.storage.from('deal-files').upload(path, picked, {upsert:false, contentType:picked.type||undefined});
-          if(up.error) throw up.error;
-          await q(sb.from('documents').insert({deal_id:dealId, proposal_id:proposalId, kind:'response',
-            filename:picked.name, storage_path:path, mime:picked.type||null, size_bytes:picked.size, uploaded_by:me.id}).select().single());
+          // a retry after a failed start reuses the copy already filed instead of attaching a second one
+          var path=pickedPath;
+          if(!path){
+            var safe=picked.name.replace(/[^A-Za-z0-9._-]/g,'_');
+            path=dealId+'/'+randSlug(8)+'_'+safe;   // first folder = deal_id → storage RLS scopes by it
+            var up=await sb.storage.from('deal-files').upload(path, picked, {upsert:false, contentType:picked.type||undefined});
+            if(up.error) throw up.error;
+            await q(sb.from('documents').insert({deal_id:dealId, proposal_id:proposalId, kind:'response',
+              filename:picked.name, storage_path:path, mime:picked.type||null, size_bytes:picked.size, uploaded_by:me.id}).select().single());
+            pickedPath=path;
+          }
           payload.filename=picked.name;
           if(/\.pdf$/i.test(picked.name)) payload.storagePath=path;
           else {
@@ -3918,7 +3923,8 @@ window.DF = (function(){
     var tries=0;
     var timer=setInterval(async function(){
       tries++;
-      if(tries>30){ clearInterval(timer); return; }          // ~2 min, then give up quietly
+      // ~5 min (long documents with careful reading take a while), then say so
+      if(tries>75){ clearInterval(timer); aiToast('Still no result after 5 minutes. Open the deal again in a minute; if nothing appears, try again.'); return; }
       var n=before;
       try{ n=(await q(sb.from('proposal_rounds').select('id').eq('proposal_id',proposalId))).length; }catch(e){ return; }
       if(n>before){ clearInterval(timer); openDeal(dealId); }
@@ -5098,9 +5104,15 @@ window.DF = (function(){
         var res=await fetch('/.netlify/functions/deal-ai-abstract-background',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({token:token, dealId:dealId, storagePath:path, filename:file.name})});
         if(res.status!==202 && !res.ok) throw new Error('Could not start the lease read (HTTP '+res.status+'). Is the AI key set up?');
-        aiToast('📄 Claude is reading the lease — the abstract and risk review will appear in ~40 seconds.');
+        aiToast('📄 Claude is reading the lease — the abstract and risk review will appear here when ready (usually under a minute).');
+        var absBefore=0; try{ absBefore=(await q(sb.from('lease_abstracts').select('id').eq('deal_id',dealId))).length; }catch(e){}
         openDeal(dealId);
-        setTimeout(function(){ openDeal(dealId); }, 42000);
+        var absTries=0, absTimer=setInterval(async function(){
+          absTries++;
+          if(absTries>75){ clearInterval(absTimer); aiToast('The lease read has not finished after 5 minutes. Try again, or check the PDF is the executed lease.'); return; }
+          var n=absBefore; try{ n=(await q(sb.from('lease_abstracts').select('id').eq('deal_id',dealId))).length; }catch(e){ return; }
+          if(n>absBefore){ clearInterval(absTimer); openDeal(dealId); }
+        }, 4000);
       }catch(e){ alert('Could not read that lease: '+(e.message||e)); }
     };
     inp.click();
@@ -5159,8 +5171,8 @@ window.DF = (function(){
         body:JSON.stringify({token:token, dealId:dealId, proposalId:proposalId, dealPoints:points, clientName:d?d.client_name:'', buildingName:bldg, buildingAddress:bAddr})});
       if(res.status!==202 && !res.ok) throw new Error('Could not start the extraction (HTTP '+res.status+'). Is the AI key set up?');
       closeSheet();
-      aiToast('✨ Van is pulling the values out of your deal points — open the new round in ~20 seconds, review the Letterhead details, then Download in our letterhead.');
-      setTimeout(function(){ openDeal(dealId); }, 22000);
+      aiToast('✨ Van is pulling the values out of your deal points — the new round opens here when it is ready. Review the Letterhead details, then Download in our letterhead.');
+      pollForRound(dealId, proposalId);   // watch for the round instead of guessing a time
     }catch(e){ $('ai_err').textContent=e.message; btn.disabled=false; btn.textContent='✨ Fill the proposal'; }
   }
   /* ---------- boot ---------- */
@@ -6051,10 +6063,19 @@ window.DF = (function(){
         + 'ABSOLUTE RULE: never mention the client\'s name, company, industry, headcount, or ANY client detail — refer only to "a client". '
         + 'Give ONLY that one time; never propose alternatives. Warm but brief. '
         + 'Output ONLY the email: a "Subject:" line, then the body ending with the name '+brokerName+'. No preamble.';
-      return fetch('/.netlify/functions/deal-ai-assist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token, dealId:dealId, question:ask})})
+      // dealId:null — with a deal id the assistant is handed the whole deal (client
+      // name included); this email must know nothing about the client
+      var FAIL='Could not draft this one — try again.';
+      function item(text){
+        var subj='Tour request — '+tg.name, body=text||FAIL;
+        // the model writes its own "Subject:" line; use it as the subject, not the first line of the body
+        var sm=/^\s*Subject:\s*(.+)\n+/i.exec(body); if(sm){ subj=sm[1].trim()||subj; body=body.slice(sm[0].length).trim(); }
+        return {name:tg.name, to:tg.contact.email, toName:tg.contact.name||'', subject:subj, text:body, failed:!text, sent:false};
+      }
+      return fetch('/.netlify/functions/deal-ai-assist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token, dealId:null, question:ask})})
         .then(function(res){ return res.json().catch(function(){return null;}); })
-        .then(function(data){ return {name:tg.name, to:tg.contact.email, toName:tg.contact.name||'', subject:'Tour request — '+tg.name, text:(data&&data.text)||'Could not draft this one — try again.', sent:false}; })
-        .catch(function(){ return {name:tg.name, to:tg.contact.email, toName:tg.contact.name||'', subject:'Tour request — '+tg.name, text:'Could not draft this one — try again.', sent:false}; });
+        .then(function(data){ return item(data&&data.text); })
+        .catch(function(){ return item(null); });
     }));
     _tourMail={dealId:dealId, items:items};
     renderTourMail();
@@ -6089,7 +6110,9 @@ window.DF = (function(){
   async function tourMailSend(i){
     var m=_tourMail; if(!m||!m.items[i]) return;
     var it=m.items[i]; var ta=$('tm_'+i); var bodyv=ta?ta.value:it.text;
-    var msg=$('tm_msg'); if(msg){ msg.textContent='Sending to '+it.to+'…'; msg.style.color='var(--ink-faint)'; }
+    var msg=$('tm_msg');
+    // never email a listing broker the "could not draft" placeholder
+    if(!bodyv.trim() || /^Could not draft this one/.test(bodyv.trim())){ if(msg){ msg.textContent='The email to '+it.to+' wasn’t drafted — write it in the box first.'; msg.style.color='#C2453F'; } return; } if(msg){ msg.textContent='Sending to '+it.to+'…'; msg.style.color='var(--ink-faint)'; }
     try{
       var s=await sb.auth.getSession(); var token=s&&s.data&&s.data.session?s.data.session.access_token:null;
       var res=await fetch('/.netlify/functions/deal-send-email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token, to:it.to, subject:it.subject, body:bodyv, dealId:m.dealId})});

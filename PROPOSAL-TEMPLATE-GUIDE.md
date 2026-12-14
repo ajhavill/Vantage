@@ -37,12 +37,12 @@ just come through blank.
 | `{building}` | the building (or proposal title) | The Water Garden |
 | `{rent_structure}` | the rent basis | FSG |
 | `{base_rent}` | starting base rent, per SF **per month** | $5.25 |
-| `{opex}` | opex / NNN load (per SF/yr) | $12.00 |
-| `{gross_rent}` | base + opex (per SF/yr) | $17.25 |
+| `{opex}` | opex / NNN load, per SF **per month** | $1.10 |
+| `{gross_rent}` | base + opex, per SF **per month** | $6.35 |
 | `{size_sf}` | size | 9,500 |
 | `{term_months}` | lease term, months | 60 |
-| `{term_years}` | lease term, years | 5.0 |
-| `{escalation}` | annual escalation | 3.0% |
+| `{term_years}` | lease term, years (same figure as `{{LEASE_TERM_YEARS}}`) | 5, or 5.25 for 63 months |
+| `{escalation}` | annual escalation | 3%, or 2.75% |
 | `{free_rent}` | free rent, months | 4 |
 | `{ti}` | TI allowance (per SF) | $65.00 |
 | `{notes}` | the round's notes | — |
