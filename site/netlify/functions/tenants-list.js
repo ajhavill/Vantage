@@ -12,7 +12,7 @@
 //     (only for companies whose stored value changed) so HubSpot workflows see it.
 //     Best-effort: a write-back failure never fails the read.
 
-const { configured, rest, userFromToken } = require("./_sb");
+const { configured, rest, brokerFromToken } = require("./_sb");
 const { configured: hsConfigured, hs } = require("./_hubspot");
 const { score } = require("./_propensity");
 
@@ -107,7 +107,7 @@ exports.handler = async (event) => {
 
   const token = String(body.token || "");
   if (!token) return json(401, { error: "Not signed in." });
-  const user = await userFromToken(token);
+  const user = await brokerFromToken(token);
   if (!user) return json(401, { error: "Your session has expired — please sign in again." });
 
   // Org scope from the broker's profile (drives cache key + snapshot visibility).

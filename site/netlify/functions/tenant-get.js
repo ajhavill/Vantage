@@ -4,7 +4,7 @@
 // the computed months-to-expiration, renewal flag, and propensity score/chips.
 // Used by the tenant detail drawer and the headcount trend chart.
 
-const { configured, rest, userFromToken } = require("./_sb");
+const { configured, rest, brokerFromToken } = require("./_sb");
 const { configured: hsConfigured, hs } = require("./_hubspot");
 const { score } = require("./_propensity");
 
@@ -30,7 +30,7 @@ exports.handler = async (event) => {
 
   const token = String(body.token || "");
   if (!token) return json(401, { error: "Not signed in." });
-  const user = await userFromToken(token);
+  const user = await brokerFromToken(token);
   if (!user) return json(401, { error: "Your session has expired — please sign in again." });
 
   const companyId = String(body.companyId || "");

@@ -13,7 +13,7 @@ exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  const user = await sb.userFromToken(body.token);
+  const user = await sb.brokerFromToken(body.token);
   if (!user) return { statusCode: 401, body: "unauthorized" };
 
   const to = String(body.to || "").trim();
@@ -21,6 +21,8 @@ exports.handler = async (event) => {
   const text = String(body.body || "");
   const cc = String(body.cc || "").trim();
   const dealId = body.dealId || null;
+  if (dealId && !sb.isUuid(dealId)) return okJSON({ error: "That deal wasn't found." });
+  if (text.length > 100000) return okJSON({ error: "That message is too long to send." });
   if (!/.+@.+\..+/.test(to)) return okJSON({ error: "Enter a valid recipient email address." });
   if (!subject) return okJSON({ error: "Add a subject line." });
 
@@ -28,7 +30,7 @@ exports.handler = async (event) => {
   let orgId = null;
   try { const pr = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1"); orgId = pr.data && pr.data[0] && pr.data[0].org_id; } catch (e) {}
   if (dealId) {
-    try { const dr = await sb.rest("deals?id=eq." + dealId + "&select=owner_id&limit=1"); const d = dr.data && dr.data[0]; if (!d) return okJSON({ error: "That deal wasn't found." }); } catch (e) {}
+    try { const dr = await sb.rest("deals?id=eq." + dealId + "&select=owner_id&limit=1"); const d = dr.data && dr.data[0]; if (!d || d.owner_id !== user.id) return okJSON({ error: "That deal wasn't found." }); } catch (e) {}
   }
 
   // Reuse the same from-address the questionnaire emails already use (RESEND_FROM), so no
@@ -40,7 +42,7 @@ exports.handler = async (event) => {
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: "Bearer " + process.env.RESEND_API_KEY, "Content-Type": "application/json" },
-        body: JSON.stringify(Object.assign({ from: FROM, to: [to], subject: subject, text: text, reply_to: body.replyTo || undefined }, cc ? { cc: [cc] } : {}))
+        body: JSON.stringify(Object.assign({ from: FROM, to: [to], subject: subject, text: text, reply_to: (body.replyTo && String(body.replyTo).trim().toLowerCase() === String(user.email || "").toLowerCase()) ? user.email : undefined }, cc ? { cc: [cc] } : {}))
       });
       const d = await res.json().catch(() => null);
       if (res.ok) { sendStatus = "sent"; sentAt = new Date().toISOString(); }

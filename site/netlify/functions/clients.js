@@ -10,7 +10,7 @@
 // {configured:false, companies:[]} so the UI can still show clients inferred from
 // existing questionnaires / packages / comps.
 
-const { configured, rest, userFromToken } = require("./_sb");
+const { configured, rest, brokerFromToken } = require("./_sb");
 const { configured: hsConfigured, hs } = require("./_hubspot");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
@@ -56,7 +56,7 @@ exports.handler = async (event) => {
 
   const token = String(body.token || "");
   if (!token) return json(401, { error: "Not signed in." });
-  const user = await userFromToken(token);
+  const user = await brokerFromToken(token);
   if (!user) return json(401, { error: "Your session has expired — please sign in again." });
 
   try {

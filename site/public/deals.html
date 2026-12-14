@@ -1929,7 +1929,7 @@ window.DF = (function(){
     function v(x){ if(x==null||x===''||(Array.isArray(x)&&!x.length)) return '<span class="qa-dim">—</span>'; return esc(Array.isArray(x)?x.join(', '):String(x)); }
     function row(l,val){ return '<div class="qa-row"><span class="qa-l">'+l+'</span><span class="qa-v">'+val+'</span></div>'; }
     function sec(t){ return '<div class="qa-sec">'+t+'</div>'; }
-    var amen=IQ_AMEN.map(function(a){ var x=(r.amenities&&r.amenities[a[0]]); return a[1]+': '+(x==null?'—':(IQ_RATING[x]||x)); }).join(' · ');
+    var amen=IQ_AMEN.map(function(a){ var x=(r.amenities&&r.amenities[a[0]]); return a[1]+': '+(x==null?'—':esc(String(IQ_RATING[x]||x))); }).join(' · ');
     return sec('Company')
       + row('Company',v(r.company)) + row('Industry',v(r.industry))
       + row('Contact',v(r.contactName)) + row('Email',v(r.contactEmail))
@@ -4012,7 +4012,7 @@ window.DF = (function(){
   // back to digits so "5.5 (5.5) years" still reads sanely in the letterhead.
   function numWords(n){
     n=Number(n);
-    if(!isFinite(n)||n<0||n>999||Math.floor(n)!==n) return String(n);
+    if(!isFinite(n)||n<0||n>999||Math.floor(n)!==n) return isFinite(n)?String(+n.toFixed(2)):String(n);   // 64 months is "5.33", never 5.333333333333333
     var ones=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'];
     var tens=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
     function u99(x){ return x<20?ones[x]:(tens[Math.floor(x/10)]+(x%10?'-'+ones[x%10]:'')); }
@@ -4056,7 +4056,7 @@ window.DF = (function(){
       size_sf: r.size_sf==null?'':Number(r.size_sf).toLocaleString(),
       term_months: r.term_months==null?'':String(r.term_months),
       term_years: r.term_months==null?'':(r.term_months/12).toFixed(1),
-      escalation: esc_==null?'':(Number(esc_).toFixed(1)+'%'),
+      escalation: esc_==null?'':(numTrim(esc_)+'%'),   // 2.75% must print as 2.75%, not 2.8%
       free_rent: r.free_rent_months==null?'':String(r.free_rent_months),
       ti: r.ti_psf==null?'':('$'+Number(r.ti_psf).toFixed(2)),
       notes: s(r.summary),
@@ -4230,7 +4230,9 @@ window.DF = (function(){
   }
   async function proposalTemplateDl(){
     if(!_curRound) return;
+    // merge what is on screen, not what was last saved: an edited rent must not go out at the old number
     var r=_curRound.r, dealId=_curRound.dealId, d=deals.filter(function(x){return x.id===dealId;})[0];
+    if($('f_base')&&$('f_basis')){ try{ r=Object.assign({}, _curRound.r, readRoundForm()); }catch(e){} }
     var det=readLetterheadDetails();
     if(det){
       _curRound.details=det;
@@ -4666,7 +4668,7 @@ window.DF = (function(){
       + row('Starting base', sel.map(function(r){ return '<span class="num">'+psf(r.base_rent_psf)+'</span>'; }))
       + row('Opex / NNN load', sel.map(function(r){ return '<span class="num">'+(r.opex_psf==null?'—':psf(r.opex_psf))+'</span>'; }))
       + row('Gross-equiv start', sel.map(function(r,i){ return '<span class="num">'+(eff[i]?psf(eff[i].grossStart):'—')+'</span>'; }))
-      + row('Annual escalation', sel.map(function(r){ return '<span class="num">'+(r.annual_escalation_pct==null?'—':Number(r.annual_escalation_pct).toFixed(1)+'%')+'</span>'; }))
+      + row('Annual escalation', sel.map(function(r){ return '<span class="num">'+(r.annual_escalation_pct==null?'—':numTrim(r.annual_escalation_pct)+'%')+'</span>'; }))
       + row('Free rent', sel.map(function(r){ return '<span class="num">'+(r.free_rent_months==null?'—':r.free_rent_months+' mo')+'</span>'; }))
       + row('TI allowance', sel.map(function(r){ return '<span class="num">'+(r.ti_psf==null?'—':psf(r.ti_psf))+'</span>'; }))
       + neRow

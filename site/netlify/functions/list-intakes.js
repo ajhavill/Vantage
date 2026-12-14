@@ -3,7 +3,7 @@
 // Returns the signed-in broker's own intakes (sent + completed, with responses).
 // Authorized by the broker's Supabase access token; scoped to their user id.
 
-const { configured, rest, userFromToken } = require("./_sb");
+const { configured, rest, brokerFromToken } = require("./_sb");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 
@@ -16,7 +16,7 @@ exports.handler = async (event) => {
 
   const token = String(body.token || "");
   if (!token) return json(401, { error: "Not signed in." });
-  const user = await userFromToken(token);
+  const user = await brokerFromToken(token);
   if (!user) return json(401, { error: "Your session has expired — please sign in again." });
 
   const cols = "slug,company_name,status,responses,roster_filename,created_at,completed_at";

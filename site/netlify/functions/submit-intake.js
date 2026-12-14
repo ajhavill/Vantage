@@ -62,7 +62,31 @@ exports.handler = async (event) => {
   if (!body.responses || typeof body.responses !== "object") return json(400, { error: "No answers were submitted." });
   if (!configured()) return json(500, { error: "Server is missing Supabase config." });
 
-  const update = { responses: body.responses, status: "completed", completed_at: new Date().toISOString() };
+  // The answers come from an anonymous visitor and are shown on the broker's
+  // screen, so keep only plain values: no keys reserved for the broker's own
+  // notes ("__..."), amenity ratings as whole numbers 0-3, long text trimmed.
+  const clean = {};
+  Object.keys(body.responses).slice(0, 80).forEach((k) => {
+    if (k.indexOf("__") === 0) return;
+    const v = body.responses[k];
+    if (k === "amenities" && v && typeof v === "object" && !Array.isArray(v)) {
+      const a = {};
+      Object.keys(v).slice(0, 20).forEach((ak) => { const n = parseInt(v[ak], 10); if (n >= 0 && n <= 3) a[String(ak).slice(0, 40)] = n; });
+      clean[k] = a;
+    } else if (typeof v === "string") clean[k] = v.slice(0, 5000);
+    else if (typeof v === "number" || typeof v === "boolean" || v === null) clean[k] = v;
+    else if (Array.isArray(v)) clean[k] = v.slice(0, 100).map((x) => (typeof x === "string" ? x.slice(0, 500) : (typeof x === "number" || typeof x === "boolean") ? x : JSON.parse(JSON.stringify(x))));
+    else if (v && typeof v === "object") clean[k] = JSON.parse(JSON.stringify(v));
+  });
+  // One submission per link. The page already tells a returning visitor it was
+  // submitted; this stops the link being replayed to overwrite the answers.
+  const cur = await rest("intakes?slug=eq." + encodeURIComponent(slug) + "&select=status,responses&limit=1");
+  const curRow = cur.ok && Array.isArray(cur.data) && cur.data[0];
+  if (!curRow) return json(404, { error: "This questionnaire link is not valid." });
+  if (curRow.status === "completed") return json(409, { error: "This questionnaire has already been submitted. Reply to your broker to make a change." });
+  // keep anything the broker already attached to this intake
+  Object.keys(curRow.responses || {}).forEach((k) => { if (k.indexOf("__") === 0) clean[k] = curRow.responses[k]; });
+  const update = { responses: clean, status: "completed", completed_at: new Date().toISOString() };
   if (body.rosterFileName) update.roster_filename = String(body.rosterFileName).slice(0, 200);
   if (body.rosterData) update.roster_data = String(body.rosterData).slice(0, 8 * 1024 * 1024);
 
@@ -75,7 +99,8 @@ exports.handler = async (event) => {
   if (!Array.isArray(r.data) || !r.data.length) return json(404, { error: "This questionnaire link is not valid." });
 
   const h = event.headers || {};
-  const host = h["x-forwarded-host"] || h.host || "";
+  // the link in the broker's email uses the site's own address, not a header a stranger can set
+  const host = (process.env.URL || "").replace(/^https?:\/\//, "").replace(/\/+$/, "") || h.host || "";
   try { await notifyBroker(r.data[0], host); } catch (e) { /* never fail the prospect over a notification */ }
 
   return json(200, { ok: true });
