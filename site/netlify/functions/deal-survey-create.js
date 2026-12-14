@@ -100,8 +100,10 @@ exports.handler = async (event) => {
     try {
       const xr = await sb.rest("market_spaces?org_id=eq." + profile.org_id
         + "&building_id=in." + encodeURIComponent(inList)
-        + "&status=eq.active&source=in.(listing-broker,flyer,manual)"
-        + "&select=building_id,suite,floor,sf,asking_rate,rate_period,rate_basis,available_date,space_type,source");
+        // non-active statuses come too, only so a leased/withdrawn suite drops
+        // its stale catalog row (mergeAvailabilities never publishes them)
+        + "&status=in.(active,in-lease,leased,withdrawn)&source=in.(listing-broker,flyer,manual)"
+        + "&select=building_id,suite,floor,sf,asking_rate,rate_period,rate_basis,available_date,space_type,source,status");
       spaceRows = xr.data || [];
     } catch (e) { /* tracker is enrichment too */ }
   }
@@ -123,6 +125,7 @@ exports.handler = async (event) => {
     client: { name: clientName, logoUrl: String(body.clientLogoUrl || "").slice(0, 600) },
     broker: { name: "Havill & Co." },
     dealId: dealId,
+    org_id: profile.org_id,   // get-package only lets this org's portal links open it
     passcodeHash: hashPass(body.passcode, salt),
     salt,
     buildings: built.buildings,

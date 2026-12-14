@@ -107,7 +107,9 @@ async function extractWithClaude(input) {
     },
     body: JSON.stringify({
       model: "claude-opus-4-8",
-      max_tokens: 12000,
+      // adaptive thinking spends from this same budget — leave a long submarket
+      // table room to finish (still well inside the 15-min background budget)
+      max_tokens: 32000,
       thinking: { type: "adaptive" },
       output_config: { effort: "high" },
       system: SYSTEM,

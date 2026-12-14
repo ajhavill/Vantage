@@ -114,7 +114,13 @@ plan.buildings[0].include = true;
 
 console.log("\n== spacePatch (refresh on dedup hit) ==");
 const patch = RI.spacePatch(r0);
-ok("patch refreshes economics + freshness", patch.sf === 4500 && patch.asking_rate === 4.75 && patch.as_of === "2026-07-01" && patch.status === "active" && !("source" in patch));
+ok("patch refreshes economics + freshness", patch.sf === 4500 && patch.asking_rate === 4.75 && patch.as_of === "2026-07-01" && !("source" in patch));
+ok("patch never revives a leased/withdrawn space", !("status" in patch) && !("status" in RI.spacePatch(r0, { status: "leased" })));
+ok("patch revives a stale space", RI.spacePatch(r0, { status: "stale" }).status === "active");
+const pNoPeriod = RI.spacePatch(Object.assign({}, r0, { asking_rate: 54, rate_period: null }));
+ok("a stated rate writes its period too (null, not the old one)", pNoPeriod.asking_rate === 54 && ("rate_period" in pNoPeriod) && pNoPeriod.rate_period === null);
+const pWithheld = RI.spacePatch(Object.assign({}, r0, { asking_rate: null, rate_period: "yr" }));
+ok("a withheld rate leaves rate, period and basis alone", !("asking_rate" in pWithheld) && !("rate_period" in pWithheld) && !("rate_basis" in pWithheld));
 ok("patch never blanks a field the report left empty", !("listing_email" in RI.spacePatch(Object.assign({}, r0, { listing_email: null }))));
 ok("patch never carries org_id/dedup_key/address", !("org_id" in patch) && !("dedup_key" in patch) && !("address" in patch));
 

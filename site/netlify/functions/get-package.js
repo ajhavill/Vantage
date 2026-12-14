@@ -25,11 +25,14 @@ function safeEq(a, b) {
 // broker attached it to their company (portal_package_links) and they hold an
 // active grant for that company. Broker-side users may open any package attached
 // within their org (that's the "view as client" preview). True only when proven.
-async function tokenMayOpen(slug, token) {
+// pkgOrg: the org stamped on the package at creation (newer packages only). When
+// present, a link row from any other org can't open it — attaching a slug you
+// merely saw to your own org must not bypass its passcode.
+async function tokenMayOpen(slug, token, pkgOrg) {
   if (!sb.configured()) return false;
   const user = await sb.userFromToken(token);
   if (!user) return false;
-  const pr = await sb.rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=org_id,role&limit=1");
+  const pr = await sb.rest("profiles?id=eq." + encodeURIComponent(user.id) + "&select=org_id,role,active&limit=1");
   const me = (pr.ok && Array.isArray(pr.data) && pr.data[0]) || null;
   if (!me) return false;
   if (me.role === "client") {
@@ -37,6 +40,7 @@ async function tokenMayOpen(slug, token) {
       "&active=eq.true&select=org_id,hs_company_id");
     const grants = (g.ok && Array.isArray(g.data)) ? g.data : [];
     for (const gr of grants) {
+      if (pkgOrg && gr.org_id !== pkgOrg) continue;
       const l = await sb.rest("portal_package_links?org_id=eq." + encodeURIComponent(gr.org_id) +
         "&hs_company_id=eq." + encodeURIComponent(gr.hs_company_id) +
         "&slug=eq." + encodeURIComponent(slug) + "&select=id&limit=1");
@@ -44,7 +48,9 @@ async function tokenMayOpen(slug, token) {
     }
     return false;
   }
-  if (!me.org_id) return false;
+  // broker side: a deactivated broker loses access even with a live session
+  if (!me.org_id || me.active === false) return false;
+  if (pkgOrg && me.org_id !== pkgOrg) return false;
   const l = await sb.rest("portal_package_links?org_id=eq." + encodeURIComponent(me.org_id) +
     "&slug=eq." + encodeURIComponent(slug) + "&select=id&limit=1");
   return !!(l.ok && Array.isArray(l.data) && l.data[0]);
@@ -70,7 +76,7 @@ exports.handler = async (event) => {
 
   if (body.token && !body.passcode) {
     // logged-in portal path
-    const ok = await tokenMayOpen(slug, String(body.token));
+    const ok = await tokenMayOpen(slug, String(body.token), pkg.org_id || null);
     if (!ok) return json(401, { error: "You don't have access to this package — please sign in to the portal again." });
   } else if (!body.passcode || !safeEq(hashPass(body.passcode, pkg.salt), pkg.passcodeHash)) {
     return json(401, { error: "Incorrect passcode." });
@@ -80,5 +86,6 @@ exports.handler = async (event) => {
   const pub = Object.assign({}, pkg);
   delete pub.passcodeHash;
   delete pub.salt;
+  delete pub.org_id;
   return json(200, pub);
 };

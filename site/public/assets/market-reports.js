@@ -104,6 +104,7 @@
   /* ================= state + helpers ================= */
   var st = { loaded: false, loading: false, err: "", rows: [], jobs: [], prod: "all", brok: "all" };
   var _imp = null;      // import the SHEET is showing {jobId, stage, report, filename, timer}
+  var _cancelled = {};  // jobIds the broker cancelled while callExtract was still staging them
   var _jobsIv = null;   // page-level job poller — keeps running after the sheet is closed
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
@@ -225,7 +226,7 @@
         expired.forEach(function (j) {
           if (_imp && _imp.jobId === j.id && _imp.stage === "reading" && document.getElementById("mrOvl")) failSheet(j.error);
         });
-        render(); ensurePoller();
+        renderJobsOnly(); ensurePoller();
         if (!_jobsIv) return;
       }
       var sb = sbc(); if (!sb) return;
@@ -241,7 +242,7 @@
               else failSheet(j.error || "The reader hit an error. Try again.");
             }
           });
-          render(); ensurePoller();
+          renderJobsOnly(); ensurePoller();
         })
         .catch(function () { /* transient — keep polling */ });
     }, POLL_MS);
@@ -321,13 +322,15 @@
     var takes = Array.isArray(r.takeaways) ? r.takeaways : [];
     var subs = Array.isArray(r.submarkets) ? r.submarkets : [];
     var tiles = "";
+    // only compare quarters stated in the same period AND basis (a $/mo vs $/yr, or
+    // FSG vs NNN, change is meaningless)
+    var sameRate = p && (p.rate_period || "") === (r.rate_period || "") && (p.rate_basis || "") === (r.rate_basis || "");
     if (r.avg_asking_rate != null) tiles += statTile("Avg asking rate",
       "$" + Number(r.avg_asking_rate).toFixed(2) + " <small>/SF" + perLbl(r.rate_period) + (r.rate_basis ? " " + r.rate_basis : "") + "</small>",
-      // only compare quarters stated in the same period (a $/mo vs $/yr change is meaningless)
-      p && (p.rate_period || "") === (r.rate_period || "") ? delta(r.avg_asking_rate, p.avg_asking_rate, function (d) { return "$" + d.toFixed(2); }, true) : "");
+      sameRate ? delta(r.avg_asking_rate, p.avg_asking_rate, function (d) { return "$" + d.toFixed(2); }, true) : "");
     if (r.class_a_rate != null) tiles += statTile("Class A rate",
       "$" + Number(r.class_a_rate).toFixed(2) + " <small>/SF" + perLbl(r.rate_period) + "</small>",
-      p && (p.rate_period || "") === (r.rate_period || "") ? delta(r.class_a_rate, p.class_a_rate, function (d) { return "$" + d.toFixed(2); }, true) : "");
+      sameRate ? delta(r.class_a_rate, p.class_a_rate, function (d) { return "$" + d.toFixed(2); }, true) : "");
     if (r.vacancy_pct != null) tiles += statTile("Vacancy", fmtPct(r.vacancy_pct),
       p ? delta(r.vacancy_pct, p.vacancy_pct, function (d) { return d.toFixed(1) + " pts"; }, false) : "");
     if (r.availability_pct != null) tiles += statTile("Availability", fmtPct(r.availability_pct),
@@ -383,6 +386,24 @@
     });
   }
 
+  function bindJobs(el) {
+    el.querySelectorAll("[data-mr-review]").forEach(function (b) {
+      b.addEventListener("click", function () { reviewJob(this.getAttribute("data-mr-review")); });
+    });
+    el.querySelectorAll("[data-mr-dismiss]").forEach(function (b) {
+      b.addEventListener("click", function () { dismissJob(this.getAttribute("data-mr-dismiss")); });
+    });
+  }
+
+  // The poller only changes st.jobs — redraw just the banners, so an open
+  // submarket breakdown or an armed "Really delete?" isn't reset every 3s.
+  function renderJobsOnly() {
+    var el = document.getElementById("mrJobs");
+    if (!el) { render(); return; }
+    el.innerHTML = renderJobs();
+    bindJobs(el);
+  }
+
   function render() {
     var el = document.getElementById("reportsBody"); if (!el) return;
     var broks = {};
@@ -421,15 +442,10 @@
         }).join("");
       }
     }
-    el.innerHTML = head + renderJobs() + body;
+    el.innerHTML = head + '<div id="mrJobs">' + renderJobs() + "</div>" + body;
 
     var ib = document.getElementById("mrImportBtn"); if (ib) ib.addEventListener("click", openImport);
-    el.querySelectorAll("[data-mr-review]").forEach(function (b) {
-      b.addEventListener("click", function () { reviewJob(this.getAttribute("data-mr-review")); });
-    });
-    el.querySelectorAll("[data-mr-dismiss]").forEach(function (b) {
-      b.addEventListener("click", function () { dismissJob(this.getAttribute("data-mr-dismiss")); });
-    });
+    bindJobs(el);
     var ps = document.getElementById("mrProd"); if (ps) ps.addEventListener("change", function () { st.prod = this.value; render(); });
     var bs = document.getElementById("mrBrok"); if (bs) bs.addEventListener("change", function () { st.brok = this.value; render(); });
     el.querySelectorAll("[data-mr-sm]").forEach(function (b) {
@@ -518,17 +534,23 @@
 
   function callExtract(b64, pasted, filename) {
     var jobId = newJobId();
+    // "Run in background" / "Cancel import" null out _imp mid-chain — never read it after this
+    var fname = filename || _imp.filename || null;
     _imp.jobId = jobId; _imp.stage = "reading";
     readingSheet(jobId, Date.now());
+    var CANCELLED = "__mr_cancelled__";
+    function stopIfCancelled() { if (_cancelled[jobId]) throw new Error(CANCELLED); }
 
     var supa = sbc();
     if (!supa) { failSheet("Sign-in isn't ready — reload the page."); return; }
     return q(supa.from("market_report_extracts").insert({
-      id: jobId, org_id: ORG_ID, filename: filename || _imp.filename || null,
+      id: jobId, org_id: ORG_ID, filename: fname,
       pdf_b64: b64 || null, src_text: (!b64 && pasted) ? pasted : null
     })).then(function () {
+      stopIfCancelled();   // cancelled while the insert was in flight: its delete hit nothing
       return getToken();
     }).then(function (token) {
+      stopIfCancelled();
       if (!token) throw new Error("Your session expired — please sign in again.");
       return fetch(FN, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -538,10 +560,12 @@
       if (res.status === 401) throw new Error("Your session expired — please sign in again.");
       // background fns reply 202 before running; anything else <500 is still "accepted"
       if (res.status >= 500) throw new Error("The reader couldn't start (HTTP " + res.status + "). Try again.");
+      stopIfCancelled();
       // job is live: show it as a banner too, and let the page-level poller own it
-      st.jobs.unshift({ id: jobId, filename: filename || _imp.filename || null, status: "queued", error: null, result: null, created_at: new Date().toISOString() });
+      st.jobs.unshift({ id: jobId, filename: fname, status: "queued", error: null, result: null, created_at: new Date().toISOString() });
       render(); ensurePoller();
     }).catch(function (e) {
+      if (_cancelled[jobId]) { delete _cancelled[jobId]; cleanupJob(jobId); return; }   // the broker cancelled — no error sheet
       var m = e.message || String(e);
       if (/does not exist|relation|schema cache/i.test(m)) m = "The reports tables need an update — run supabase/market-reports.sql once and reload.";
       cleanupJob(jobId);
@@ -563,7 +587,7 @@
     document.getElementById("mr_cancel").addEventListener("click", function () {
       var id = _imp && _imp.jobId;
       closeSheet(); _imp = null;
-      if (id) dismissJob(id);
+      if (id) { _cancelled[id] = true; dismissJob(id); }
     });
   }
 

@@ -51,7 +51,9 @@ exports.handler = async (event) => {
     const payload = Object.assign({ groupName: DEAL_GROUP.name }, p);
     const r = await hs("/crm/v3/properties/deals", { method: "POST", body: JSON.stringify(payload) });
     if (r.ok) created.push(p.name);
-    else if (r.status === 409) skipped.push(p.name);
+    // Not in the live list yet HubSpot says it exists: it is archived, and unusable
+    // until someone restores it in HubSpot — don't report that as fine.
+    else if (r.status === 409) failed.push({ name: p.name, error: "Exists but is archived in HubSpot — restore it under Settings → Properties → Archived, then run setup again." });
     else failed.push({ name: p.name, error: r.text || String(r.status) });
   }
 

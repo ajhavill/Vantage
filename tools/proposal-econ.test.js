@@ -60,5 +60,12 @@ console.log("[7] chips escape untrusted text (rent_basis_label is free-typed)");
   ok("escaped entity present", html.indexOf("&lt;img") >= 0);
 }
 
+console.log("[8] opex without base rent gets no gross chip (never \"null/SF/mo\")");
+{
+  const e = { rent_basis: "NNN", opex_psf: 0.85, size_sf: 4200 };
+  ok("no null in chips", P.chipsHtml(e).indexOf("null") === -1, P.chipsHtml(e));
+  ok("no null in summary", P.summaryLine(e).indexOf("null") === -1, P.summaryLine(e));
+}
+
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

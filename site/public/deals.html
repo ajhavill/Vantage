@@ -992,9 +992,9 @@ window.DF = (function(){
     try{ agg=await loadAgg(); }catch(e){ el.innerHTML='<div class="loading">Could not load deals: '+esc(e.message)+'</div>'; return; }
     var live=deals.filter(function(d){return d.stage!=='dead';});
     var dead=deals.filter(function(d){return d.stage==='dead';});
-    // same rule as Home: executed deals are closed, and a paid commission is no longer pipeline
+    // same rule as Home: executed deals are closed, but their commission is pipeline until it is paid
     var active=deals.filter(function(d){return d.stage!=='dead'&&d.stage!=='executed';});
-    var pipeComm=active.filter(function(d){return d.commission_status!=='paid';}).reduce(function(s,d){return s+(num(d.commission_amount)||0);},0);
+    var pipeComm=live.filter(function(d){return d.commission_status!=='paid';}).reduce(function(s,d){return s+(num(d.commission_amount)||0);},0);
     var paidComm=deals.filter(function(d){return d.commission_status==='paid';}).reduce(function(s,d){return s+(num(d.commission_amount)||0);},0);
     var head='<div class="tstats">'
       +'<div class="tstat"><div class="k">Active deals</div><div class="v">'+active.length+'</div></div>'
@@ -1118,6 +1118,18 @@ window.DF = (function(){
     (intakes||[]).forEach(function(it){ ensure(_keyFor(it.hs_company_id,it.company_name), it.company_name, it.hs_company_id).intakes.push(it); });
     (pkgs||[]).forEach(function(p){ if(p.hs_company_id) ensure('hs:'+p.hs_company_id, null, p.hs_company_id).packages.push(p); });
     (comps||[]).forEach(function(cm){ if(cm.tenant) ensure(_keyFor(null,cm.tenant), cm.tenant, null).comps.push(cm); });
+    // one real client, two cards: fold a name-keyed entry into the HubSpot-linked
+    // client of the same name (only when exactly one HubSpot client has that name)
+    var hsByName={};
+    Object.keys(byKey).forEach(function(k){ if(k.slice(0,3)!=='hs:') return; var n=String(byKey[k].name||'').trim().toLowerCase(); hsByName[n]=(n in hsByName)?null:k; });
+    Object.keys(byKey).forEach(function(k){
+      if(k.slice(0,3)!=='nm:') return; var hk=hsByName[k.slice(3)]; if(!hk) return;
+      var from=byKey[k], to=byKey[hk];
+      ['deals','intakes','packages','comps'].forEach(function(f){ to[f]=to[f].concat(from[f]); });
+      ['intakes','packages'].forEach(function(f){ to[f].sort(function(a,b){ return String(b.created_at||'').localeCompare(String(a.created_at||'')); }); });
+      to.comps.sort(function(a,b){ return String(b.execution_date||'').localeCompare(String(a.execution_date||'')); });
+      delete byKey[k];
+    });
 
     var arr=Object.keys(byKey).map(function(k){ return byKey[k]; });
     function recency(c){ return [ (c.deals[0]&&(c.deals[0].updated_at||c.deals[0].created_at)), (c.intakes[0]&&c.intakes[0].created_at), (c.packages[0]&&c.packages[0].created_at) ].filter(Boolean).sort().reverse()[0]||''; }
@@ -1136,7 +1148,9 @@ window.DF = (function(){
     return arr;
   }
 
+  var _clientSeq=0;   // bumped on every clients-view render, so a slow client load can't paint over what's on screen now
   function _clientsSetup(){
+    _clientSeq++;
     $('pipelineView').style.display='none'; $('dashboardView').style.display='none'; $('dealView').style.display='none';
     var mv=$('modelView'); if(mv) mv.style.display='none'; var ev=$('emailsView'); if(ev) ev.style.display='none';
     $('clientsView').style.display='block';
@@ -1239,6 +1253,7 @@ window.DF = (function(){
   // The client reference page: everything you've made for them, across all their deals.
   async function renderClientDetail(c){
     _clientsSetup();
+    var mySeq=_clientSeq;
     $('crumb').innerHTML='Deal flow <b>›</b> Clients <b>›</b> '+esc(c.name);
     var v=$('clientsView'); v.innerHTML='<div class="loading">Loading '+esc(c.name)+'…</div>';
     var dealIds=c.deals.map(function(d){return d.id;});
@@ -1248,6 +1263,7 @@ window.DF = (function(){
       try{ leases=await q(sb.from('lease_abstracts').select('deal_id,tenant_name,premises,size_sf,expiration_date').in('deal_id',dealIds).order('created_at',{ascending:false})); }catch(e){}
     }
     if(!$('clientsView') || $('clientsView').style.display==='none') return; // navigated away while loading
+    if(mySeq!==_clientSeq) return;   // another client was opened while this one loaded
     var esc2=esc;
     function sec(title, n, inner){ return '<div class="sec"><div class="sec-h"><h2>'+title+(n?' <span style="color:var(--ink-faint);font-weight:400">('+n+')</span>':'')+'</h2></div>'+inner+'</div>'; }
     function fdate(x){ return x?String(x).slice(0,10):''; }
@@ -1345,7 +1361,8 @@ window.DF = (function(){
     // a dead deal's checklist, tasks and lease dates are not on anyone's plate
     var notDead=function(x){ var d=dealById[x.deal_id]; return !d || d.stage!=='dead'; };
     tasks=tasks.filter(notDead); steps=steps.filter(notDead); absts=absts.filter(notDead);
-    var pipeComm=active.filter(function(d){ return d.commission_status!=='paid'; }).reduce(function(s,d){ return s+(num(d.commission_amount)||0); },0);
+    // executed-but-unpaid commission is still money coming in
+    var pipeComm=deals.filter(function(d){ return d.stage!=='dead' && d.commission_status!=='paid'; }).reduce(function(s,d){ return s+(num(d.commission_amount)||0); },0);
     var collectedYTD=deals.filter(function(d){ return d.commission_status==='paid' && d.commission_paid_on && String(d.commission_paid_on).slice(0,4)===String(year); }).reduce(function(s,d){ return s+(num(d.commission_amount)||0); },0);
     var collectedAll=deals.filter(function(d){ return d.commission_status==='paid'; }).reduce(function(s,d){ return s+(num(d.commission_amount)||0); },0);
     var openTasks=tasks.filter(function(t){ return !t.done; });
@@ -2441,6 +2458,16 @@ window.DF = (function(){
    * or client/portal surfaces (see supabase/market-spaces.sql). */
   var _ri=null, _riTimer=null, _riTimer2=null;
   function importReport(dealId){
+    // one import at a time: _ri is page-wide, so a second sheet would hijack the
+    // running (or ready-to-review) job and file its buildings into the wrong deal
+    if(_ri && _ri.busy){
+      var ready=!!_ri.plan;
+      openSheet('<h3>Import CoStar report</h3><div class="ssub">'+esc(_ri.filename||'')+'</div>'
+        + '<div class="ssub">'+(ready?'That report has been read and is waiting for your review':'Another report is still being read')+' — finish it first (see the button at the bottom).</div>'
+        + '<div class="srow"><button class="btn" onclick="DF.close()">Close</button>'
+        + (ready?'<button class="btn" onclick="DF.riDiscard()">Discard it</button><button class="btn pri" onclick="DF.riReview()">Review &amp; import</button>':'')+'</div>');
+      return;
+    }
     _ri={dealId:dealId, plan:null, filename:null, open:{}, propsDone:false};
     loadPortalBuildings();                       // warm the catalog for matching
     openSheet('<h3>Import CoStar report</h3><div class="ssub">Upload the market survey / availability report you ran for this requirement. Claude reads every building and available space — you review and edit before anything is saved. <b>Internal only:</b> imported CoStar data never reaches client surfaces.</div>'
@@ -2481,6 +2508,7 @@ window.DF = (function(){
    * when Claude's done. The broker keeps working the whole time. */
   async function riCall(b64, pasted, filename){
     var started=Date.now();
+    _ri.busy=true;   // until the import lands, fails, or is discarded
     closeSheet();
     clearInterval(_riTimer); clearInterval(_riTimer2);
     pillSet('ri','Uploading '+esc(_ri.filename)+'…','busy');
@@ -2534,6 +2562,7 @@ window.DF = (function(){
   // sheet with the Try-again button.
   function riFailPill(msg){
     clearInterval(_riTimer); clearInterval(_riTimer2);
+    if(_ri) _ri.busy=false;
     pillSet('ri','⚠ Report import failed — see why','err',function(){ pillClear('ri'); riFail(msg); });
   }
   function riFail(msg){
@@ -2543,6 +2572,7 @@ window.DF = (function(){
       + '<div class="ssub">Nothing was saved. Fix the file (or paste the report text instead) and try again.</div>'
       + '<div class="srow"><button class="btn" onclick="DF.close()">Close</button><button class="btn pri" onclick="DF.importReport(\''+((_ri&&_ri.dealId)||'')+'\')">Try again</button></div>');
   }
+  function riDiscard(){ if(_ri) _ri.busy=false; pillClear('ri'); closeSheet(); }
   function riFootLine(){
     var sum=ReportImport.summarize(_ri.plan);
     return 'Will import '+sum.added+' building'+(sum.added===1?'':'s')+' · '+sum.spaces+' space'+(sum.spaces===1?'':'s')
@@ -2630,12 +2660,12 @@ window.DF = (function(){
       var inserted=0, refreshed=0;
       if(rows.length){
         var keys=rows.map(function(r){ return r.dedup_key; });
-        var hits=await q(sb.from('market_spaces').select('id,dedup_key').eq('org_id',ReportImport.ORG_ID).in('dedup_key',keys));
-        var byKey={}; (hits||[]).forEach(function(h){ byKey[h.dedup_key]=h.id; });
+        var hits=await q(sb.from('market_spaces').select('id,dedup_key,status').eq('org_id',ReportImport.ORG_ID).in('dedup_key',keys));
+        var byKey={}; (hits||[]).forEach(function(h){ byKey[h.dedup_key]=h; });
         var seen={}, toInsert=[];
         for(var k=0;k<rows.length;k++){
           var r=rows[k];
-          if(byKey[r.dedup_key]){ await q(sb.from('market_spaces').update(ReportImport.spacePatch(r)).eq('id',byKey[r.dedup_key])); refreshed++; }
+          if(byKey[r.dedup_key]){ await q(sb.from('market_spaces').update(ReportImport.spacePatch(r, byKey[r.dedup_key])).eq('id',byKey[r.dedup_key].id)); refreshed++; }
           else if(!seen[r.dedup_key]){ seen[r.dedup_key]=1; toInsert.push(r); }   // in-report dupes collapse
         }
         if(toInsert.length){ await q(sb.from('market_spaces').insert(toInsert)); inserted=toInsert.length; }
@@ -2689,6 +2719,7 @@ window.DF = (function(){
         _ri.plansDone=true;
       }
       pillClear('ri');                 // the background-job pill has served its purpose
+      _ri.busy=false;
       openDeal(_ri.dealId);            // re-render Buildings behind the sheet (same tab stays active)
       openSheet('<h3>Report imported ✓</h3>'
         + '<div class="ri-done">'+esc(sum.line)+(planImgs?' · '+planImgs+' floor-plan image'+(planImgs===1?'':'s')+' filed':'')+(planSkipped?' ('+planSkipped+' page'+(planSkipped===1?'':'s')+' couldn\'t render)':'')+'</div>'
@@ -2720,6 +2751,7 @@ window.DF = (function(){
     return 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g,function(){ return (Math.random()*16|0).toString(16); });
   }
   function fileBrochures(dealId){
+    if(bfBusy()){ aiToast('Still working on the previous batch of brochures — wait for it to finish (see the bottom of the page).'); return; }
     _bf={dealId:dealId, jobs:[], plan:null, open:{}};
     loadPortalBuildings();                       // warm the catalog for matching
     openSheet('<h3>File brochures &amp; flyers</h3><div class="ssub">Drop the listing brokers\' marketing PDFs for this requirement — brochures, availability flyers, floor-plan packages, up to '+BF_MAX_FILES+' at once. Claude identifies which building each one belongs to, pulls the advertised spaces and floor-plan pages, and you review everything before it\'s filed.</div>'
@@ -2736,9 +2768,11 @@ window.DF = (function(){
     $('bf_go').disabled=true; err.textContent='';
     bfLaunch(files);
   }
-  function bfBusy(){ return !!(_bf&&_bf.jobs&&_bf.jobs.some(function(j){ return j.status==='queued'; })); }
+  // busy = uploading/filing (no job rows yet), reading, or the review sheet is open:
+  // a new drop would replace _bf and file the earlier batch under the wrong building
+  function bfBusy(){ return !!(_bf&&(_bf.uploading||($('bf_confirm')&&$('ov')&&$('ov').classList.contains('show'))||(_bf.jobs&&_bf.jobs.some(function(j){ return j.status==='queued'; })))); }
   function bfValidate(files){
-    if(bfBusy()) return 'Still reading the previous batch — wait for its Review button at the bottom.';
+    if(bfBusy()) return 'Still working on the previous batch of brochures — wait for it to finish (see the bottom of the page).';
     if(!files.length) return 'Pick at least one PDF.';
     if(files.length>BF_MAX_FILES) return 'Up to '+BF_MAX_FILES+' files per batch — split the rest into a second run.';
     for(var i=0;i<files.length;i++){
@@ -2752,6 +2786,8 @@ window.DF = (function(){
   // for each, then poll IN THE BACKGROUND — the sheet closes immediately and
   // a bottom pill tracks progress. Used by the modal AND the drop zone.
   async function bfLaunch(files){
+    var st=_bf;   // this batch, even if another drop replaces _bf meanwhile
+    st.uploading=true;   // no job rows exist until each upload lands — bfBusy must still see this batch
     closeSheet();
     try{
       var s=await sb.auth.getSession(); var token=(s&&s.data&&s.data.session)?s.data.session.access_token:null;
@@ -2760,16 +2796,17 @@ window.DF = (function(){
         var file=files[k], jobId=bfNewJobId();
         pillSet('bf','Uploading '+(k+1)+' of '+files.length+' — '+esc(file.name),'busy');
         var b64=await fileB64(file);
-        await q(sb.from('deal_brochure_extracts').insert({ id:jobId, org_id:ReportImport.ORG_ID, deal_id:_bf.dealId, filename:file.name, pdf_b64:b64 }));
+        await q(sb.from('deal_brochure_extracts').insert({ id:jobId, org_id:ReportImport.ORG_ID, deal_id:st.dealId, filename:file.name, pdf_b64:b64 }));
         var res=await fetch('/.netlify/functions/deal-brochure-extract-background',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({token:token, jobId:jobId})});
         if(res.status===401) throw new Error('Your session expired — please sign in again.');
         if(res.status>=500) throw new Error('The reader couldn\'t start for "'+file.name+'" (HTTP '+res.status+'). Try again.');
-        _bf.jobs.push({ id:jobId, file:file, filename:file.name, status:'queued', result:null, error:null });
+        st.jobs.push({ id:jobId, file:file, filename:file.name, status:'queued', result:null, error:null });
       }
       aiToast('Reading '+files.length+' file'+(files.length===1?'':'s')+' in the background — keep working. A Review button appears at the bottom when they\'re ready.');
       bfProgress(); bfPoll();
     }catch(e){ bfFailPill((e&&e.message)||String(e), /brochure_extracts.*(does not exist|relation)/i.test((e&&e.message)||'')?' Run supabase/brochure-filing.sql first.':''); }
+    finally{ st.uploading=false; }
   }
   /* Market-report drop zone: PDFs dropped (or browsed) go straight into the
    * filing pipeline — no modal, the progress sheet opens immediately.
@@ -2850,25 +2887,28 @@ window.DF = (function(){
    * the background as pure ENRICHMENT (floor-plan images, availability) and
    * quietly adds whatever it finds. */
   async function bfDirectFile(files){
+    var st=_bf;   // this batch, even if another drop replaces _bf meanwhile
+    st.uploading=true;   // cleared by bfLaunchEnrich once the enrichment jobs are staged
     pillSet('bf','Filing '+files.length+' file'+(files.length===1?'':'s')+'…','busy');
     try{
       var mediaIds=[];
       for(var i=0;i<files.length;i++){
         var f=files[i];
-        var entry={ buildingId:_bf.target, filename:f.name };
+        var entry={ buildingId:st.target, filename:f.name };
         var path=BrochureFile.storagePath(entry,'brochure',bfUniq());
         var up=await sb.storage.from(BF_BUCKET).upload(path, f, {upsert:false, contentType:'application/pdf'});
         if(up.error) throw new Error('Upload failed for "'+f.name+'": '+up.error.message);
         var pub=sb.storage.from(BF_BUCKET).getPublicUrl(path);
-        var row=await q(sb.from('building_media').insert({ building_id:_bf.target, kind:'brochure', storage_path:path,
+        var row=await q(sb.from('building_media').insert({ building_id:st.target, kind:'brochure', storage_path:path,
           url:pub&&pub.data?pub.data.publicUrl:null, title:f.name.replace(/\.pdf$/i,'') }).select().single());
         mediaIds.push((row&&row.id)||null);
       }
-      _bf.mediaIds=mediaIds; _bf.mode='direct';
-      openDeal(_bf.dealId);   // the chip is on the card NOW
+      st.mediaIds=mediaIds; st.mode='direct';
+      openDeal(st.dealId);   // the chip is on the card NOW
       aiToast('Filed ✓ — click the chip under the address to open it. Claude is reading in the background for floor plans & availability.');
       bfLaunchEnrich(files);
     }catch(e){
+      st.uploading=false;
       pillClear('bf');
       var m=(e&&e.message)||String(e);
       aiToast('Filing failed: '+m);
@@ -2877,54 +2917,59 @@ window.DF = (function(){
   // Stage the enrichment jobs (same background reader); completion is handled
   // by bfPoll's 'direct' branch. Failures here are non-fatal — the PDF is filed.
   async function bfLaunchEnrich(files){
+    var st=_bf;   // this batch, even if another drop replaces _bf meanwhile
     try{
       var s=await sb.auth.getSession(); var token=(s&&s.data&&s.data.session)?s.data.session.access_token:null;
       if(!token) return;
       for(var k=0;k<files.length;k++){
         var file=files[k], jobId=bfNewJobId();
         var b64=await fileB64(file);
-        await q(sb.from('deal_brochure_extracts').insert({ id:jobId, org_id:ReportImport.ORG_ID, deal_id:_bf.dealId, filename:file.name, pdf_b64:b64 }));
+        await q(sb.from('deal_brochure_extracts').insert({ id:jobId, org_id:ReportImport.ORG_ID, deal_id:st.dealId, filename:file.name, pdf_b64:b64 }));
         var res=await fetch('/.netlify/functions/deal-brochure-extract-background',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({token:token, jobId:jobId})});
         if(res.status>=400) continue;
-        _bf.jobs.push({ id:jobId, file:file, filename:file.name, mediaId:_bf.mediaIds[k]||null, status:'queued', result:null, error:null });
+        st.jobs.push({ id:jobId, file:file, filename:file.name, mediaId:st.mediaIds[k]||null, status:'queued', result:null, error:null });
       }
-      if(!_bf.jobs.length){ pillClear('bf'); return; }
+      if(!st.jobs.length){ pillClear('bf'); return; }
       pillSet('bf','Reading for floor plans & availability…','busy');
       bfPoll();
     }catch(e){ pillClear('bf'); /* enrichment is best-effort */ }
+    finally{ st.uploading=false; }
   }
   // Apply enrichment silently: label the filed chips, add scrubbed floor-plan
   // images, refresh the tracker. Never opens a review, never reports "not
   // marketing" as an error — the PDF is already where the broker put it.
   async function bfEnrichApply(){
+    var st=_bf;   // this batch, even if another drop replaces _bf meanwhile
+    st.uploading=true;
     try{
       var cat=await loadPortalBuildings();
-      var readable=_bf.jobs.filter(function(j){ return j.status==='done'&&j.result; });
+      var readable=st.jobs.filter(function(j){ return j.status==='done'&&j.result; });
       if(!readable.length){ pillClear('bf'); return; }   // filed; nothing more to add
       var pickables=(cat||[]).concat(_dealProps.filter(function(x){ return !x.building_id; })
         .map(function(x){ return { id:'prop_'+x.id, name:x.name||x.address||'Untitled', addr:x.address||'' }; }));
-      _bf.plan=BrochureFile.buildPlan(readable.map(function(j){ return {filename:j.filename, result:j.result}; }), pickables, {});
-      _bf.plan.entries.forEach(function(e,i){ e._file=readable[i]?readable[i].file:null; e._mediaId=readable[i]?readable[i].mediaId:null; });
-      var tb=pickables.filter(function(b){ return b.id===_bf.target; })[0]||{ id:_bf.target, name:null };
+      st.plan=BrochureFile.buildPlan(readable.map(function(j){ return {filename:j.filename, result:j.result}; }), pickables, {});
+      st.plan.entries.forEach(function(e,i){ e._file=readable[i]?readable[i].file:null; e._mediaId=readable[i]?readable[i].mediaId:null; });
+      var tb=pickables.filter(function(b){ return b.id===st.target; })[0]||{ id:st.target, name:null };
       var planImgs=0, planSkipped=0;
-      for(var i=0;i<_bf.plan.entries.length;i++){
-        var e=_bf.plan.entries[i];
+      for(var i=0;i<st.plan.entries.length;i++){
+        var e=st.plan.entries[i];
         BrochureFile.assignBuilding(e, tb);
         if(e._mediaId&&e.label){ try{ await q(sb.from('building_media').update({title:e.label}).eq('id',e._mediaId)); }catch(ue){} }
         var fr=await bfFilePlans(e);
         planImgs+=fr.imgs; planSkipped+=fr.skipped;
       }
-      var ur=await bfUpsertSpaces(BrochureFile.spacePayloads(_bf.plan));
+      var ur=await bfUpsertSpaces(BrochureFile.spacePayloads(st.plan));
       pillClear('bf');
       if(planImgs||ur.inserted||ur.refreshed){
-        openDeal(_bf.dealId);
+        openDeal(st.dealId);
         aiToast('Also pulled from '+(readable.length===1?'it':'them')+': '
           +(planImgs?planImgs+' floor-plan image'+(planImgs===1?'':'s')+' (broker contacts masked)':'')
           +(planImgs&&(ur.inserted||ur.refreshed)?' · ':'')
           +((ur.inserted||ur.refreshed)?(ur.inserted+' new / '+ur.refreshed+' refreshed tracker space'+((ur.inserted+ur.refreshed)===1?'':'s')):''));
       }
     }catch(e){ pillClear('bf'); /* enrichment is best-effort */ }
+    finally{ st.uploading=false; }
   }
   function bfProgress(){
     var done=_bf.jobs.filter(function(j){ return j.status!=='queued'; }).length;
@@ -2936,7 +2981,11 @@ window.DF = (function(){
     _bfTimer=setInterval(async function(){
       var pending=_bf.jobs.filter(function(j){ return j.status==='queued'; }).map(function(j){ return j.id; });
       if(!pending.length){ clearInterval(_bfTimer); return; }
-      if(Date.now()-started>10*60000){ bfFailPill('The brochure reader did not finish after 10 minutes. Try again.', ''); return; }
+      if(Date.now()-started>10*60000){
+        // card drop: the PDF is already filed and enrichment is best-effort — don't claim "nothing was filed"
+        if(_bf.mode==='direct'){ clearInterval(_bfTimer); _bf.jobs.forEach(function(j){ if(j.status==='queued') j.status='error'; }); pillClear('bf'); return; }
+        bfFailPill('The brochure reader did not finish after 10 minutes. Try again.', ''); return;
+      }
       try{
         // never select pdf_b64 — that's the staged multi-MB upload
         var rows=await q(sb.from('deal_brochure_extracts').select('id,status,result,error').in('id',pending));
@@ -3160,11 +3209,12 @@ window.DF = (function(){
     return {inserted:inserted, refreshed:refreshed};
   }
   async function bfConfirm(){
-    var p=_bf.plan, btn=$('bf_confirm'), err=$('bf_err');
+    var st=_bf;   // this batch, even if another drop replaces _bf meanwhile
+    var p=st.plan, btn=$('bf_confirm'), err=$('bf_err');
     var sum=BrochureFile.summarize(p);
     if(!sum.filed){ err.textContent='Nothing to file — check at least one document with a building picked.'; return; }
     btn.disabled=true; err.textContent='';
-    var todo=p.entries.filter(function(e){ return e.include&&e.buildingId&&e._file; });
+    var todo=p.entries.filter(function(e){ return e.include&&e.buildingId&&e._file&&!e._filed; });   // a retry must not refile what already landed
     var filed=0, planImgs=0, planSkipped=0, spacesNew=0, spacesRefreshed=0;
     try{
       for(var i=0;i<todo.length;i++){
@@ -3181,12 +3231,13 @@ window.DF = (function(){
         // 2) floor-plan pages → rendered PNGs (kind 'floorplan')
         var fr=await bfFilePlans(e);
         planImgs+=fr.imgs; planSkipped+=fr.skipped;
+        e._filed=true;
       }
       // 3) tracker refresh
       var ur=await bfUpsertSpaces(BrochureFile.spacePayloads(p));
       spacesNew=ur.inserted; spacesRefreshed=ur.refreshed;
       pillClear('bf');                 // the background-job pill has served its purpose
-      openDeal(_bf.dealId);
+      openDeal(st.dealId);
       openSheet('<h3>Brochures filed ✓</h3>'
         + '<div class="ri-done">Filed '+filed+' document'+(filed===1?'':'s')+(planImgs?' · '+planImgs+' floor-plan image'+(planImgs===1?'':'s'):'')+(planSkipped?' ('+planSkipped+' page'+(planSkipped===1?'':'s')+' couldn\'t render)':'')+'</div>'
         + '<div class="ssub">Each PDF and its floor plans are on the building\'s dossier now (open a building to see them under Brochures / floor plans).'
@@ -3436,7 +3487,8 @@ window.DF = (function(){
         ? '<table class="mr-avail"><thead><tr><th>Suite</th><th>Floor</th><th class="num">SF</th><th>Rent</th></tr></thead><tbody>'+b.availabilities.map(function(a){return '<tr><td>'+esc(a.suite||'—')+'</td><td>'+esc(a.floor||'—')+'</td><td class="num">'+(a.sf?Number(a.sf).toLocaleString():'—')+'</td><td>'+esc(a.rent||b.rent||'—')+'</td></tr>';}).join('')+'</tbody></table>'
         : (b.avail?'<div class="mr-p">'+esc(b.avail)+' SF available'+(b.rent?' · '+esc(b.rent):'')+'</div>':'');
       var amen=MATCH_CATS.map(function(c){return '<span class="mr-chip">'+c[1]+' <b>'+(cs[c[0]]||0).toFixed(1)+'</b></span>';}).join('');
-      var c=b.leasingContact;
+      // no listing-broker contact: this report goes to the client, and (like the floor
+      // plans' masked contact boxes and the client survey) everything routes through you
       return '<div class="mr-b"><div class="mr-bn">'+(i+1)+'. '+esc(name)+'</div>'
         + '<div class="mr-ba">'+esc([b.class?'Class '+b.class:'', b.submarket, addr].filter(Boolean).join(' · '))+'</div>'
         + (specs?'<div class="mr-specs">'+specs+'</div>':'')
@@ -3445,7 +3497,6 @@ window.DF = (function(){
         + plansHtml
         + (b.read?'<div class="mr-sub">The neighborhood</div><div class="mr-p">'+esc(b.read)+'</div>':'')
         + (b.features&&b.features.length?'<div class="mr-p"><b>Features:</b> '+esc(b.features.join(', '))+'</div>':'')
-        + (c?'<div class="mr-p"><b>Listing contact:</b> '+esc(c.name||'')+(c.company?', '+esc(c.company):'')+(c.phone?' · '+esc(c.phone):'')+(c.email?' · '+esc(c.email):'')+'</div>':'')
         + '</div>';
     }).join('');
     var toc = reportProps.length>1 ? '<div class="mr-toc"><div class="mr-toc-h">In this report</div><ol>'+reportProps.map(function(p){ var b=(_portalBuildings||[]).filter(function(x){return x.id===p.building_id;})[0]; return '<li>'+esc(p.name||(b&&b.name)||'Building')+(b&&b.submarket?' <span>— '+esc(b.submarket)+'</span>':'')+'</li>'; }).join('')+'</ol></div>' : '';
@@ -3580,8 +3631,9 @@ window.DF = (function(){
       var s=await sb.auth.getSession(); var token=s&&s.data&&s.data.session?s.data.session.access_token:null;
       var res=await fetch('/.netlify/functions/deal-ai-assist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token, dealId:dealId, question:ask})});
       var data=await res.json().catch(function(){return null;});
-      var text=data&&data.text?data.text:(data&&data.error?('⚠️ '+data.error):'Could not draft. Please try again.');
-      renderRfp(dealId, d, text);
+      // a failed draft stays on this sheet as an error — it must never become a sendable RFP body
+      if(!(data&&data.text)) throw new Error((data&&data.error)||'Please try again.');
+      renderRfp(dealId, d, data.text);
     }catch(e){ $('rfp_err').textContent='Could not draft: '+(e.message||e); btn.disabled=false; btn.textContent='✨ Generate RFP'; }
   }
   function renderRfp(dealId, d, text){
@@ -3614,9 +3666,19 @@ window.DF = (function(){
     var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=(subject||'RFP').replace(/[^A-Za-z0-9._-]+/g,'_')+'.doc';
     document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },100);
   }
+  // Why a draft must not go out as written (error text or an unfilled [Placeholder]), or null.
+  function draftProblem(body){
+    var b=String(body||'').trim();
+    if(!b) return 'Nothing to send.';
+    if(/^⚠️|^Could not draft/.test(b)) return 'That draft failed — write or regenerate it before sending.';
+    var ph=/\[[A-Z][^\]\n]{1,40}\](?!\()/.exec(b);
+    if(ph) return 'Fill in '+ph[0]+' before sending.';
+    return null;
+  }
   async function sendRfpTo(email, dealId, btn){
     var t=$('rfp_text'); var body=t?t.value:'';
-    if(!body.trim()){ if(typeof aiToast==='function') aiToast('Nothing to send.'); return; }
+    var bad=draftProblem(body);
+    if(bad){ if(typeof aiToast==='function') aiToast(bad); return; }
     if(btn){ btn.disabled=true; btn.textContent='Sending…'; }
     try{
       var s=await sb.auth.getSession(); var token=s&&s.data&&s.data.session?s.data.session.access_token:null;
@@ -3636,7 +3698,7 @@ window.DF = (function(){
       ? '<select id="f_prop"><option value="">— none —</option>'+props.map(function(p){return '<option value="'+p.id+'">'+esc(p.name)+'</option>';}).join('')+'</select>'
       : '<select id="f_prop" disabled><option>Add a building first (optional)</option></select>';
     await loadLetterheads();
-    _npMode='ai';
+    _npMode='ai'; _npPropId=null;
 
     var aiPanel = '<div id="npAI" class="np-panel">'
       + '<div class="np-hint">Pick the template, read the checklist, and talk — Van pulls out the values and fills that letterhead <b>exactly as designed</b>. Only the highlighted blanks change; anything you skip stays blank for you to complete.</div>'
@@ -3676,6 +3738,7 @@ window.DF = (function(){
     $('np_draft').style.display = ai?'none':'';
     $('np_go').textContent = ai?'✨ Generate proposal':'Create proposal';
   }
+  var _npPropId=null;   // the proposal this sheet already created — a retry after a failed step reuses it
   async function npSubmit(dealId, btn, asDraft){
     var title=($('f_title').value||'').trim();
     if(!title){ $('f_err').textContent='Enter a title.'; return; }
@@ -3686,10 +3749,13 @@ window.DF = (function(){
       if(!points){ $('ai_err').textContent='Tell Van the deal points first (type or talk).'; return; }
     }
     var lbl=btn.textContent; btn.disabled=true; btn.textContent='Saving…';
-    var proposalId=null;
+    var proposalId=_npPropId;
     try{
-      var row=await q(sb.from('proposals').insert({deal_id:dealId, title:title, property_id:pid, status:'active'}).select().single());
-      proposalId=row&&row.id;
+      if(proposalId) await q(sb.from('proposals').update({title:title, property_id:pid}).eq('id',proposalId));
+      else{
+        var row=await q(sb.from('proposals').insert({deal_id:dealId, title:title, property_id:pid, status:'active'}).select().single());
+        proposalId=_npPropId=row&&row.id;
+      }
     }catch(e){ $('f_err').textContent=e.message; btn.disabled=false; btn.textContent=lbl; return; }
     if(_npMode==='ai'){
       aiGenerate(dealId, proposalId, btn);   // reads ai_points; extraction fills terms + letterhead details; closes + toasts + refreshes
@@ -3734,14 +3800,16 @@ window.DF = (function(){
       var s=await sb.auth.getSession(); var token=(s&&s.data&&s.data.session)?s.data.session.access_token:null;
       var res=await fetch('/.netlify/functions/comps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token, action:'list', mode:'broker'})});
       var d=await res.json().catch(function(){return {};});
-      _compsCache=(d&&d.comps)||[];
-    }catch(e){ _compsCache=[]; }
+      // a failed load is not "no comps": leave the cache empty so the next round sheet tries again
+      _compsCache=(res.ok&&d&&Array.isArray(d.comps))?d.comps:null;
+    }catch(e){ _compsCache=null; }
     _compsLoading=false;
     return _compsCache;
   }
   function _median(a){ if(!a.length) return null; var s=a.slice().sort(function(x,y){return x-y;}); var m=Math.floor(s.length/2); return s.length%2?s[m]:(s[m-1]+s[m])/2; }
   function marketCheckHtml(comps, round){
-    var er=effectiveRent(round); var mine=er?er.netEff:null;
+    // comp NER is base rent only (free rent and TI netted, no opex), so leave this round's opex out too
+    var er=effectiveRent(round); var mine=er?er.netEff-(num(round.opex_psf)||0):null;
     var pool=(comps||[]).filter(function(c){ return (c.product_type==='office'||!c.product_type) && c.net_effective_rent_psf!=null; }).map(function(c){ return Number(c.net_effective_rent_psf)/12; });   // comps are stored per year; rounds are per month
     var wrap='padding:9px 11px;border-radius:9px;font:400 12px Hanken Grotesk';
     // a rate above $15/SF/mo is almost certainly a yearly figure typed into a monthly field
@@ -4409,6 +4477,16 @@ window.DF = (function(){
       aiToast(noBldg?'Proposal finalized and archived.':'Proposal finalized — it\'s now on the '+((prop&&prop.name)||'building')+' page.');
     }
     function fail(e, btn, orig){ $('f_err').textContent=(e&&e.message)||String(e); btn.disabled=false; btn.textContent=orig; }
+    // archive, then commit; if the commit fails, take the archived copy back out so a retry doesn't leave a duplicate
+    async function archiveAndCommit(blob, name, mime, r){
+      var doc=await archiveProposalDoc(dealId, proposalId, blob, name, mime);
+      try{ await commit(doc, r); }
+      catch(e){
+        try{ await sb.storage.from('deal-files').remove([doc.storage_path]); }catch(se){}
+        try{ await q(sb.from('documents').delete().eq('id',doc.id)); }catch(de){}
+        throw e;
+      }
+    }
 
     $('f_fin_gen').addEventListener('click', async function(){
       var btn=this, orig=btn.textContent; btn.disabled=true; btn.textContent='Generating…';
@@ -4421,10 +4499,8 @@ window.DF = (function(){
         if(!proposalPreflight(ab, data, true)){ btn.disabled=false; btn.textContent=orig; return; }
         var blob=mergeTemplateDocx(ab, data);
         var name=safeName([((d&&d.client_name)||'Proposal')+' Proposal', safeName(bldgName), todayStamp()].filter(Boolean).join(' - '))+'.docx';
-        var doc=await archiveProposalDoc(dealId, proposalId, blob, name,
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-        saveBlob(blob, name);   // the broker gets the same bytes that were filed
-        await commit(doc, r);
+        await archiveAndCommit(blob, name, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', r);
+        saveBlob(blob, name);   // the broker gets the same bytes that were filed — only once it is finalized
       }catch(e){ fail(e, btn, orig); }
     });
 
@@ -4433,8 +4509,7 @@ window.DF = (function(){
       pickProposalFile(async function(file){
         btn.disabled=true; btn.textContent='Uploading…';
         try{
-          var doc=await archiveProposalDoc(dealId, proposalId, file, file.name, file.type||null);
-          await commit(doc, curRound());
+          await archiveAndCommit(file, file.name, file.type||null, curRound());
         }catch(e){ fail(e, btn, orig); }
       });
     });
@@ -5095,6 +5170,10 @@ window.DF = (function(){
       var safe=file.name.replace(/[^A-Za-z0-9._-]/g,'_');
       var path=dealId+'/'+randSlug(8)+'_'+safe;
       try{
+        // baseline BEFORE the job starts: the read either inserts an abstract or PATCHes the
+        // existing one (bumping updated_at), so watch for either — not just a higher row count
+        var absSig=function(rows){ return (rows||[]).map(function(r){ return r.id+'@'+(r.updated_at||''); }).sort().join('|'); };
+        var absBefore=null; try{ absBefore=absSig(await q(sb.from('lease_abstracts').select('id,updated_at').eq('deal_id',dealId))); }catch(e){}
         var up=await sb.storage.from('deal-files').upload(path, file, {upsert:false, contentType:file.type||'application/pdf'});
         if(up.error) throw up.error;
         await q(sb.from('documents').insert({deal_id:dealId, proposal_id:null, kind:'lease',
@@ -5105,13 +5184,13 @@ window.DF = (function(){
           body:JSON.stringify({token:token, dealId:dealId, storagePath:path, filename:file.name})});
         if(res.status!==202 && !res.ok) throw new Error('Could not start the lease read (HTTP '+res.status+'). Is the AI key set up?');
         aiToast('📄 Claude is reading the lease — the abstract and risk review will appear here when ready (usually under a minute).');
-        var absBefore=0; try{ absBefore=(await q(sb.from('lease_abstracts').select('id').eq('deal_id',dealId))).length; }catch(e){}
         openDeal(dealId);
         var absTries=0, absTimer=setInterval(async function(){
           absTries++;
           if(absTries>75){ clearInterval(absTimer); aiToast('The lease read has not finished after 5 minutes. Try again, or check the PDF is the executed lease.'); return; }
-          var n=absBefore; try{ n=(await q(sb.from('lease_abstracts').select('id').eq('deal_id',dealId))).length; }catch(e){ return; }
-          if(n>absBefore){ clearInterval(absTimer); openDeal(dealId); }
+          var now; try{ now=absSig(await q(sb.from('lease_abstracts').select('id,updated_at').eq('deal_id',dealId))); }catch(e){ return; }
+          if(absBefore===null){ absBefore=now; return; }   // baseline read failed earlier — take it now
+          if(now!==absBefore){ clearInterval(absTimer); openDeal(dealId); }
         }, 4000);
       }catch(e){ alert('Could not read that lease: '+(e.message||e)); }
     };
@@ -5291,8 +5370,9 @@ window.DF = (function(){
       var r=finalBest[pid], pr=propById[pid], econ=roundToEcon(r);
       model.options.push(Object.assign(optSeed((pr&&pr.title)||'Proposal','go',econ.structure), econ, {proposalId:pid}));
     });
-    // refresh / create a "stay" option from the lease abstract
-    if(abstract){
+    // refresh / create a "stay" option from the lease abstract — only one with a rent: a
+    // failed-read placeholder or a rent-less abstract would model a $0 renewal as "best"
+    if(abstract && num(abstract.base_rent_psf)!=null && !(abstract.data&&abstract.data.__ai_placeholder)){
       var aecon={ baseRentPSFmo:num(abstract.base_rent_psf)||0, termMonths:abstractTermMonths(abstract) };
       if(num(abstract.size_sf)) aecon.rsf=num(abstract.size_sf);
       var abstractGone=model.options.some(function(o){ return o.srcAbstract; }) || (model.dismissed||[]).indexOf('abstract')>=0;
@@ -5444,6 +5524,7 @@ window.DF = (function(){
     try{ rounds=await q(sb.from('proposal_rounds').select('*').eq('deal_id',dealId).eq('status','final').order('round_no')); }catch(e){}
     try{ props=await q(sb.from('deal_properties').select('id,name').eq('deal_id',dealId)); }catch(e){}
     try{ var a=await q(sb.from('lease_abstracts').select('*').eq('deal_id',dealId).limit(1)); abst=a&&a[0]; }catch(e){}
+    if(abst && (num(abst.base_rent_psf)==null || (abst.data&&abst.data.__ai_placeholder))) abst=null;   // no rent = no renewal option, not a $0 one
     var propName={}; props.forEach(function(p){ propName[p.id]=p.name; });
     var opts=[];
     if(abst){
@@ -6101,7 +6182,7 @@ window.DF = (function(){
       +'<div id="tm_msg" style="font:500 12px Hanken Grotesk;min-height:15px;color:var(--ink-faint)"></div>'
       +'<div class="srow" style="justify-content:space-between"><button class="btn" onclick="DF.close()">Done</button>'
       +(anyUnsent?'<button class="btn pri" id="tm_all">Send all</button>':'')+'</div>');
-    var all=$('tm_all'); if(all) all.addEventListener('click',function(){ tourMailSendAll(); });
+    var all=$('tm_all'); if(all){ all.addEventListener('click',function(){ tourMailSendAll(); }); if(m.sendingAll){ all.disabled=true; all.textContent='Sending…'; } }
   }
 
   function tourMailCopy(i){
@@ -6110,22 +6191,34 @@ window.DF = (function(){
   }
   async function tourMailSend(i){
     var m=_tourMail; if(!m||!m.items[i]) return;
-    var it=m.items[i]; var ta=$('tm_'+i); var bodyv=ta?ta.value:it.text;
+    var it=m.items[i];
+    if(it.sent||it.sending) return;   // a double-click or an overlapping Send all must not email the broker twice
+    var ta=$('tm_'+i); var bodyv=ta?ta.value:it.text;
     var msg=$('tm_msg');
-    // never email a listing broker the "could not draft" placeholder
-    if(!bodyv.trim() || /^Could not draft this one/.test(bodyv.trim())){ if(msg){ msg.textContent='The email to '+it.to+' wasn’t drafted — write it in the box first.'; msg.style.color='#C2453F'; } return; } if(msg){ msg.textContent='Sending to '+it.to+'…'; msg.style.color='var(--ink-faint)'; }
+    // never email a listing broker the "could not draft" placeholder (or an unfilled [Placeholder])
+    var bad=/^Could not draft this one/.test(bodyv.trim())?'The email to '+it.to+' wasn’t drafted — write it in the box first.':draftProblem(bodyv);
+    if(bad){ if(msg){ msg.textContent=bad; msg.style.color='#C2453F'; } return; } if(msg){ msg.textContent='Sending to '+it.to+'…'; msg.style.color='var(--ink-faint)'; }
+    it.sending=true;
     try{
       var s=await sb.auth.getSession(); var token=s&&s.data&&s.data.session?s.data.session.access_token:null;
       var res=await fetch('/.netlify/functions/deal-send-email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token, to:it.to, subject:it.subject, body:bodyv, dealId:m.dealId})});
       var data=await res.json().catch(function(){return null;});
-      if(data&&data.ok){ it.text=bodyv; it.sent=true; renderTourMail(); }
+      if(data&&data.ok){
+        it.text=bodyv; it.sent=true;
+        // keep the broker's edits to the emails not sent yet — the re-render rebuilds every box from it.text
+        m.items.forEach(function(x,j){ var t=$('tm_'+j); if(!x.sent&&t) x.text=t.value; });
+        renderTourMail();
+      }
       else if(msg){ msg.textContent=(data&&data.error)||'Could not send — copy it instead.'; msg.style.color='#C2453F'; }
     }catch(e){ if(msg){ msg.textContent='Network error.'; msg.style.color='#C2453F'; } }
+    finally{ it.sending=false; }
   }
   async function tourMailSendAll(){
-    var m=_tourMail; if(!m) return;
+    var m=_tourMail; if(!m||m.sendingAll) return;
+    m.sendingAll=true;
     var btn=$('tm_all'); if(btn){ btn.disabled=true; btn.textContent='Sending…'; }
-    for(var i=0;i<m.items.length;i++){ if(!m.items[i].sent){ /* eslint-disable no-await-in-loop */ await tourMailSend(i); } }
+    try{ for(var i=0;i<m.items.length;i++){ if(!m.items[i].sent){ /* eslint-disable no-await-in-loop */ await tourMailSend(i); } } }
+    finally{ m.sendingAll=false; var b=$('tm_all'); if(b){ b.disabled=false; b.textContent='Send all'; } }
   }
 
   return {
@@ -6139,7 +6232,7 @@ window.DF = (function(){
     deleteDealAsk:deleteDealAsk, deleteDealCancel:deleteDealCancel, deleteDealDo:deleteDealDo,
     editCommission:editCommission, seedSteps:seedSteps, cycleStep:cycleStep, stepDue:stepDue, stepNote:stepNote, stepNA:stepNA,
     newTask:newTask, toggleTask:toggleTask, deleteTask:deleteTask, recGo:recGo,
-    newDeal:newDeal, companySuggest:companySuggest, companyPick:companyPick, newProperty:newProperty, propSuggest:propSuggest, propPick:propPick, setPropStatus:setPropStatus, addToTour:addToTour, importReport:importReport, fileBrochures:fileBrochures, reportDragOver:reportDragOver, reportDragLeave:reportDragLeave, reportDrop:reportDrop, reportBrowse:reportBrowse, reportDropPick:reportDropPick, propDrop:propDrop, propBrowse:propBrowse, deleteMediaChip:deleteMediaChip, showAllChips:showAllChips, bulkSync:bulkSync, bulkAll:bulkAll, bulkMove:bulkMove, bulkDelete:bulkDelete, viewBuilding:viewBuilding, generateMarketReport:generateMarketReport, clientSurvey:clientSurvey, copySurveyLink:copySurveyLink, deleteSurvey:deleteSurvey, dealTab:dealTab, buildTourFromTouring:buildTourFromTouring, newProposal:newProposal, npMode:npMode, newRound:newRound,
+    newDeal:newDeal, companySuggest:companySuggest, companyPick:companyPick, newProperty:newProperty, propSuggest:propSuggest, propPick:propPick, setPropStatus:setPropStatus, addToTour:addToTour, importReport:importReport, riReview:riReview, riDiscard:riDiscard, fileBrochures:fileBrochures, reportDragOver:reportDragOver, reportDragLeave:reportDragLeave, reportDrop:reportDrop, reportBrowse:reportBrowse, reportDropPick:reportDropPick, propDrop:propDrop, propBrowse:propBrowse, deleteMediaChip:deleteMediaChip, showAllChips:showAllChips, bulkSync:bulkSync, bulkAll:bulkAll, bulkMove:bulkMove, bulkDelete:bulkDelete, viewBuilding:viewBuilding, generateMarketReport:generateMarketReport, clientSurvey:clientSurvey, copySurveyLink:copySurveyLink, deleteSurvey:deleteSurvey, dealTab:dealTab, buildTourFromTouring:buildTourFromTouring, newProposal:newProposal, npMode:npMode, newRound:newRound,
     generateRfp:generateRfp, copyRfp:copyRfp, downloadRfp:downloadRfp, sendRfpTo:sendRfpTo,
     setStage:setStage, basisChange:basisChange, marketCheck:marketCheck, close:closeSheet, proposalPdf:proposalPdf, proposalDocx:proposalDocx, copyProposal:copyProposal,
     proposalTemplateDl:proposalTemplateDl, clearLetterhead:clearLetterhead, _mergeData:buildMergeData,

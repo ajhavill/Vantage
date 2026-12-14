@@ -149,7 +149,9 @@
       _refreshing = auth('token?grant_type=refresh_token',{refresh_token:s.refresh_token}).then(function(r){
         _refreshing=null;
         if(r.ok&&r.d.access_token){ var ns=sessionFromTokenResponse(r.d); ns.email=ns.email||s.email; saveSession(ns); return ns.access_token; }
-        clearSession(); return null;
+        // only a rejected refresh token ends the session; a 429/5xx blip keeps it for next time
+        if(r.status===400||r.status===401) clearSession();
+        return null;
       }).catch(function(){ _refreshing=null; return null; });   // transient network error — fall back to sign-in, don't poison future calls or wipe the session
     }
     return _refreshing;
@@ -161,11 +163,19 @@
       var raw=localStorage.getItem('sb-siaoqjvvxuckyxpxftwt-auth-token');
       if(!raw) return null;
       var s=JSON.parse(raw);
+      // a stale Cockpit token would only 401 — treat it as absent
+      if(s&&s.expires_at&&s.expires_at-Math.floor(Date.now()/1000)<30) return null;
       return (s&&s.access_token)?s.access_token:null;
     }catch(e){ return null; }
   }
 
   /* ---------- gate screens ---------- */
+  // preview has no sign-in of its own (it rides the Cockpit session), so never show
+  // the client sign-in form there — signing in as a client can't fix a broker preview
+  function gatePreview(msg){
+    $('gate').style.display='flex';
+    $('gateBody').innerHTML='<h1>Broker preview</h1><p>'+esc(msg)+'</p>';
+  }
   function gateSignIn(msg){
     $('gate').style.display='flex';
     $('gateBody').innerHTML='<h1>Sign in to your portal</h1>'
@@ -306,7 +316,7 @@
           if(d.buildings&&d.buildings.length) facts+='<span class="fact">Buildings<b>'+d.buildings.length+'</b></span>';
           if(d.shared_proposals) facts+='<span class="fact">Proposals<b>'+d.shared_proposals+'</b></span>';
           if(d.has_abstract&&d.lease_expiration) facts+='<span class="fact">Lease expires<b>'+esc(fmtDate(d.lease_expiration)||'—')+'</b></span>';
-          return '<a class="dcard" href="deal-client.html?id='+encodeURIComponent(d.id)+'&via=portal'+(data.preview?'&preview=1':'')+'">'
+          return '<a class="dcard" href="deal-client.html?id='+encodeURIComponent(d.id)+'&via=portal'+(data.preview?'&preview='+encodeURIComponent(previewCompanyId||'1'):'')+'">'
             +'<span class="st">'+esc(STAGE_LABEL[d.stage]||d.stage||'')+'</span>'+(isNew(d.updated_at)?newBadge:'')
             +'<div class="nm">'+esc(name)+'</div>'
             +(d.buildings&&d.buildings.length?'<div class="bl">'+esc(d.buildings.join(' · '))+'</div>':'')
@@ -378,7 +388,7 @@
       .then(function(res){ return res.json().then(function(d){ return {status:res.status,d:d}; }); })
       .then(function(r){
         if(r.status===200){ renderHome(r.d); return; }
-        if(r.status===401){ if(!previewCompanyId) clearSession(); gateSignIn(previewCompanyId?'Sign in to the Cockpit first, then reopen this preview.':'Your session expired — please sign in again.'); return; }
+        if(r.status===401){ if(previewCompanyId){ gatePreview('Your Cockpit session has expired — reopen this preview from the Cockpit.'); return; } clearSession(); gateSignIn('Your session expired — please sign in again.'); return; }
         gateSignIn((r.d&&r.d.error)||'Could not load your portal.');
       })
       .catch(function(){ gateSignIn('Network error — please try again.'); });
@@ -398,11 +408,14 @@
     if(previewCompanyId){
       var bt=getBrokerToken();
       if(bt){ loadHome(bt); return; }
-      gateSignIn('To preview, sign in to the Cockpit first, then reopen this preview link.');
+      gatePreview('To preview, sign in to the Cockpit first (or reload it), then reopen this preview from there.');
       return;
     }
     // 3) normal client session
     getToken().then(function(t){
+      // deal-client.html sends an expired session here to refresh it; go back to that deal
+      var nx=new URLSearchParams(location.search).get('next')||'';
+      if(t&&/^deal-client\.html\?id=[0-9a-f-]{36}&via=portal$/i.test(nx)){ location.replace(nx); return; }
       if(t) loadHome(t); else gateSignIn();
     }).catch(function(){ gateSignIn(); });
   }

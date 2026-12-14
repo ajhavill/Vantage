@@ -22,7 +22,7 @@ eq("kind lease", r1.kind, "lease");
 eq("name = building", r1.name, "The Water Garden");
 eq("stage label", r1.stage, "Executed");
 eq("building", r1.building, "The Water Garden");
-eq("deep link", r1.url, "deals.html?d=d1");
+eq("deep link", r1.url, "deals.html?deal=d1");
 
 console.log("\n[3] dealToRow without a building falls back to a kind label");
 var r2 = M._dealToRow({ id: "d2", client_name: "Acme", stage: "negotiation" }, null);

@@ -52,6 +52,7 @@ function stepsFrom(rows) {
   return list.map(function (r, i) {
     return {
       pos: i + 1,
+      id: r.id || null,
       day_offset: r.day_offset != null ? r.day_offset : (i ? list[i - 1].day_offset + 7 : 1),
       type: ["email", "call", "mail"].indexOf(r.touch_type) >= 0 ? r.touch_type : "email",
       label: r.label || ("Step " + (i + 1)),
@@ -62,11 +63,14 @@ function stepsFrom(rows) {
   });
 }
 
-// Is this email draft only a placeholder (no body, or the step's label standing
-// in for one)? Such a draft is never sent.
+// Is this email draft only a placeholder (no body, the step's label standing
+// in for one, or a "[fill this in]" gap left in it)? Such a draft is never sent.
 function isPlaceholderEmail(row) {
   var body = String((row && row.body) || "").trim();
   if (!body) return true;
+  // "[fill this in]" gaps are only in program and hand-written drafts; a news note
+  // quotes a real headline, which may carry "[Updated]" and must still send
+  if (!(row && row.source === "signal") && /\[[^\]\n]+\]/.test(body + " " + ((row && row.subject) || ""))) return true;
   var label = String((row && row.step_label) || "").replace(/^Step \d+\/\d+ — /, "").trim();
   return !!label && body === label;
 }
@@ -79,6 +83,10 @@ function isPlaceholderEmail(row) {
 // into "how many steps of the CURRENT program are behind them": every step on an
 // earlier day, plus the same-day steps up to the one completed. null when the
 // key predates this (the stored position is used then).
+// A key drafted from a builder step also names that step ("|s<template id>"):
+// when the step still exists, it decides, so moving a step the person already
+// got to a later day never makes it count as not done (and get sent again).
+function stepTag(step) { return step && step.id ? "|s" + step.id : ""; }
 function calendarTag(steps, i) {
   var d = steps[i].day_offset, k = 0;
   for (var j = 0; j < i; j++) if (steps[j].day_offset === d) k++;
@@ -87,6 +95,10 @@ function calendarTag(steps, i) {
 function doneFromKey(key, steps) {
   var m = /\|d(-?\d+)\.(\d+)$/.exec(String(key || ""));
   if (!m || !steps || !steps.length) return null;
+  var sm = /\|s([^|]+)\|d-?\d+\.\d+$/.exec(String(key));
+  if (sm) {
+    for (var i = 0; i < steps.length; i++) if (steps[i].id != null && String(steps[i].id) === sm[1]) return i + 1;
+  }
   var d = parseInt(m[1], 10), k = parseInt(m[2], 10), before = 0, same = 0;
   steps.forEach(function (s) { if (s.day_offset < d) before++; else if (s.day_offset === d) same++; });
   return before + Math.min(k + 1, same);
@@ -144,6 +156,15 @@ function planTouches(contacts, steps, today) {
 
     var done = parseInt(p.marketing_program_step, 10);
     if (!isFinite(done) || done < 0) done = 0;
+    // c.last_key / c.last_step (optional): their last completed program touch.
+    // While HubSpot still records the position that touch was drafted at, its
+    // step/calendar tag says where they stand in the CURRENT program (builder
+    // edits move positions; see doneFromKey). A step changed by hand in HubSpot
+    // no longer matches, and the stored position wins.
+    if (c.last_key && parseInt(c.last_step, 10) === done) {
+      var fromKey = doneFromKey(c.last_key, steps);
+      if (fromKey != null) done = fromKey;
+    }
     if (done >= last) { skipped.push({ id: id, why: "program complete" }); return; }
 
     var step = steps[done]; // next undone step (0-indexed array, 1-based pos)
@@ -155,7 +176,7 @@ function planTouches(contacts, steps, today) {
       first_name: first,
       last_name: p.lastname || "",
       company: p.company || p.company_name || "",
-      submarket: p.submarket || "Santa Monica",
+      submarket: p.submarket || "",
       title: p.jobtitle || ""
     };
     var subject = step.type === "email" ? mergeTemplate(step.subject || step.label, ctx) : null;
@@ -177,7 +198,7 @@ function planTouches(contacts, steps, today) {
       body: body,
       attachment_path: step.attachment_path || null,
       status: "pending",
-      dedup_key: id + "|" + step.pos + "|" + iso(due)
+      dedup_key: id + "|" + step.pos + "|" + iso(due) + (step.id ? stepTag(step) + "|" + calendarTag(steps, step.pos - 1) : "")
     });
   });
   return { rows: rows, skipped: skipped };
@@ -301,7 +322,7 @@ function planProspectTouches(enrollments, steps, today) {
       // a restarted enrollment (new enrolled_at) never collides with the drafts
       // of its earlier run, which would silently block it forever
       dedup_key: "p:" + e.contact_id + "|" + step.pos + "|" + iso(due) + (isFinite(Date.parse(e.enrolled_at)) ? "|r" + Date.parse(e.enrolled_at).toString(36) : "") +
-        "|" + calendarTag(steps, step.pos - 1)
+        stepTag(step) + "|" + calendarTag(steps, step.pos - 1)
     });
   });
   return { rows: rows, skipped: skipped, complete: complete };

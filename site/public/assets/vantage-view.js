@@ -54,14 +54,24 @@ window.VV = (function () {
   function byId(id) { return document.getElementById(id); }
   function weightedCats() { return CATEGORIES.filter(function (c) { return c.weighted; }); }
 
-  var PHONE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>';
-  var MAIL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/></svg>';
   var CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   var FILE_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
 
   // ---- data + scoring -------------------------------------------------------
+  // No list (e.g. a deal survey package): show every category the buildings actually carry,
+  // unweighted — so nothing is dropped from the map/legend and no invented scores appear.
+  function categoriesFromAmen() {
+    var seen = {}, keys = [], dflt = {};
+    DEFAULT_CATEGORIES.forEach(function (c) { dflt[c.key] = c; });
+    BUILDINGS.forEach(function (b) { (b.amen || []).forEach(function (a) { var k = a && a[1]; if (k && !seen[k]) { seen[k] = 1; keys.push(k); } }); });
+    return keys.map(function (k, i) {
+      var d = dflt[k];
+      return { key: k, label: d ? d.label : (k.charAt(0).toUpperCase() + k.slice(1)), color: d ? d.color : indColor(i, keys.length), weighted: false };
+    });
+  }
   function buildCategories(list) {
-    CATEGORIES = ((list && list.length) ? list : DEFAULT_CATEGORIES).map(function (c) {
+    var src = (list && list.length) ? list : categoriesFromAmen();
+    CATEGORIES = src.map(function (c) {
       return { key: c.key, label: c.label || c.key, color: c.color || "#6B7480", weighted: !!c.weighted };
     });
     COLOR = { building: "#16191F" };
@@ -280,7 +290,7 @@ window.VV = (function () {
     var chips = "";
     if (b.avail) chips += '<span class="hchip">' + esc(b.avail) + " SF available</span>";
     if (b.rent) chips += '<span class="hchip">' + esc(b.rent) + "</span>";
-    chips += '<span class="hchip"><b>' + matchScore(b) + "</b>match</span>";
+    if (weightedCats().length) chips += '<span class="hchip"><b>' + matchScore(b) + "</b>match</span>";
     hero.innerHTML =
       '<div class="hero-ph"><span class="hero-mono">' + esc(initials(b.name)) + "</span></div>" +
       (ph.length ? '<img class="hero-img" src="' + esc(ph[0].url) + '" alt="' + esc(b.name) + '" onerror="this.remove()">' : "") +
@@ -301,21 +311,13 @@ window.VV = (function () {
   }
   function renderLeaseBand() {
     var b = curB, wrap = byId("dLeaseWrap"), sec = byId("dLeaseSec"), blocks = []; if (!wrap || !sec) return;
-    var lc = b.leasingContact;
-    if (b.owner || b.propertyManager || (lc && (lc.name || lc.company || lc.phone || lc.email))) {
+    // This dossier is client-facing: never show the listing broker's contact details, even on
+    // older packages that still carry leasingContact (tenant-rep practice — the client comes through us).
+    if (b.owner || b.propertyManager) {
       var rows = "";
       if (b.owner) rows += '<div class="lz-row"><span class="k">Owner</span><span class="v">' + esc(b.owner) + "</span></div>";
       if (b.propertyManager) rows += '<div class="lz-row"><span class="k">Property manager</span><span class="v">' + esc(b.propertyManager) + "</span></div>";
-      var contact = "";
-      if (lc && (lc.name || lc.company || lc.phone || lc.email)) {
-        contact = '<div class="lz-contact">' +
-          (lc.name ? '<div class="nm">' + esc(lc.name) + "</div>" : "") +
-          (lc.company ? '<div class="co">' + esc(lc.company) + "</div>" : "") +
-          (lc.phone ? '<a href="tel:' + esc(String(lc.phone).replace(/[^0-9+]/g, "")) + '">' + PHONE_SVG + esc(lc.phone) + "</a>" : "") +
-          (lc.email ? '<a href="mailto:' + esc(lc.email) + '">' + MAIL_SVG + esc(lc.email) + "</a>" : "") +
-          "</div>";
-      }
-      blocks.push('<div class="dcard"><h4>Landlord &amp; leasing</h4>' + rows + contact + "</div>");
+      blocks.push('<div class="dcard"><h4>Landlord &amp; leasing</h4>' + rows + "</div>");
     }
     if (b.features && b.features.length) blocks.push('<div class="dcard"><h4>Building features</h4><div class="feat">' + b.features.map(function (f) { return "<span>" + CHECK_SVG + esc(f) + "</span>"; }).join("") + "</div></div>");
     if (!blocks.length) { sec.style.display = "none"; return; }

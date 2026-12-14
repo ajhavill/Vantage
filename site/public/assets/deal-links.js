@@ -122,30 +122,42 @@
 
     function fail(e){ var el=document.getElementById('dlkErr'); if(el) el.textContent=e.message||String(e); }
     var busy=false;
+    // returns true once the building (and tour stop) are on the deal
     async function attach(deal){
-      if(busy) return;   // a double-click must not add the building twice
+      if(busy) return false;   // a double-click must not add the building twice
       busy=true;
       try{
         var withTour=!!(document.getElementById('dlkTour')&&document.getElementById('dlkTour').checked);
         // already on this deal (an earlier click, or a retry after the tour stop failed)?
         var prop=null;
         if(building.id){
-          var ex=await sb().from('deal_properties').select('id').eq('deal_id',deal.id).eq('building_id',building.id).limit(1);
+          var ex=await sb().from('deal_properties').select('id,status').eq('deal_id',deal.id).eq('building_id',building.id).limit(1);
           prop=ex.data&&ex.data[0]||null;
         }
+        var hasStop=false;
+        if(prop){
+          if(withTour && prop.status==='considering'){ try{ await sb().from('deal_properties').update({status:'touring'}).eq('id',prop.id); }catch(e){} }
+          if(withTour){ var ts=await sb().from('tour_stops').select('id').eq('deal_id',deal.id).eq('property_id',prop.id).limit(1); hasStop=!!(ts.data&&ts.data.length); }
+        }
         if(!prop) prop=await addProperty(deal.id,{building_id:building.id,name:building.name,address:building.addr||building.address,status:withTour?'touring':'considering'});
-        if(withTour) await addTourStop(deal.id, prop.id, building.id||null, building.name);
+        if(withTour && !hasStop) await addTourStop(deal.id, prop.id, building.id||null, building.name);
         closeModal();
         toast('<span><b>'+esc(building.name)+'</b> added to <b>'+esc(deal.client_name)+'</b>'+(withTour?' with a proposed tour stop':'')+'.</span><a href="'+dealUrl(deal.id)+'">Open deal →</a>');
-      }catch(e){ fail(e); }
+        return true;
+      }catch(e){ fail(e); return false; }
       finally{ busy=false; }
     }
+    var newDeal=null;   // a deal this modal already created — a retry reuses it instead of making a duplicate
     document.getElementById('dlkNewBtn').onclick=async function(){
+      var btn=this;
       var name=(document.getElementById('dlkNewName').value||'').trim();
-      if(!name){ fail(new Error('Give the new deal a client name.')); return; }
-      this.disabled=true;
-      try{ var d=await createDeal({clientName:name}); await attach(d); }
-      catch(e){ this.disabled=false; fail(e); }
+      if(!newDeal && !name){ fail(new Error('Give the new deal a client name.')); return; }
+      btn.disabled=true;
+      try{
+        if(!newDeal) newDeal=await createDeal({clientName:name});
+        if(!(await attach(newDeal))){ btn.disabled=false; btn.textContent='Retry adding to '+(newDeal.client_name||'deal'); }
+      }
+      catch(e){ btn.disabled=false; fail(e); }
     };
     listActiveDeals().then(function(deals){
       var list=document.getElementById('dlkList'); if(!list) return;
@@ -162,6 +174,11 @@
   /* ---------- questionnaire → deal ---------- */
   async function startDealFromIntake(intake, props){
     var existing=intake && intake.responses && intake.responses.__deal;
+    if(existing && existing.id){
+      // the deal may have been deleted since; a stale link must not block starting a new one
+      var chk=await sb().from('deals').select('id').eq('id',existing.id).limit(1);
+      if(!chk.error && chk.data && !chk.data.length) existing=null;
+    }
     if(existing && existing.id){
       toast('<span>This questionnaire already has a deal.</span><a href="'+dealUrl(existing.id)+'">Open deal →</a>');
       return existing.id;

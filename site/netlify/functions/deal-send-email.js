@@ -30,11 +30,14 @@ exports.handler = async (event) => {
   let orgId = null;
   try { const pr = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1"); orgId = pr.data && pr.data[0] && pr.data[0].org_id; } catch (e) {}
   if (dealId) {
-    try { const dr = await sb.rest("deals?id=eq." + dealId + "&select=owner_id&limit=1"); const d = dr.data && dr.data[0]; if (!d || d.owner_id !== user.id) return okJSON({ error: "That deal wasn't found." }); } catch (e) {}
+    // same rule as can_access_deal: the owner, or an admin of the deal's firm
+    const isAdmin = user.role === "org_admin" || user.role === "platform_admin";
+    try { const dr = await sb.rest("deals?id=eq." + dealId + "&select=owner_id,org_id&limit=1"); const d = dr.data && dr.data[0]; if (!d || !(d.owner_id === user.id || (isAdmin && d.org_id && d.org_id === user.org_id))) return okJSON({ error: "That deal wasn't found." }); } catch (e) {}
   }
 
   // Reuse the same from-address the questionnaire emails already use (RESEND_FROM), so no
   // extra config is needed; fall back to EMAIL_FROM, then Resend's sandbox sender.
+  // Replies go to the signed-in broker who sent it (their verified token email).
   const FROM = process.env.RESEND_FROM || process.env.EMAIL_FROM || "Vantage <onboarding@resend.dev>";
   let sendStatus = "failed", sentAt = null, errMsg = null;
   if (process.env.RESEND_API_KEY) {
@@ -42,7 +45,7 @@ exports.handler = async (event) => {
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: "Bearer " + process.env.RESEND_API_KEY, "Content-Type": "application/json" },
-        body: JSON.stringify(Object.assign({ from: FROM, to: [to], subject: subject, text: text, reply_to: (body.replyTo && String(body.replyTo).trim().toLowerCase() === String(user.email || "").toLowerCase()) ? user.email : undefined }, cc ? { cc: [cc] } : {}))
+        body: JSON.stringify(Object.assign({ from: FROM, to: [to], subject: subject, text: text, reply_to: user.email || undefined }, cc ? { cc: [cc] } : {}))
       });
       const d = await res.json().catch(() => null);
       if (res.ok) { sendStatus = "sent"; sentAt = new Date().toISOString(); }

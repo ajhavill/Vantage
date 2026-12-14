@@ -71,14 +71,17 @@ function blank(v) { return v === null || v === undefined || v === ""; }
 function metricsFor(c) {
   const p = c.parking || {};
   return CompsMath.computeMetrics({
-    rsf: c.rsf, term_months: c.term_months, face_rate: c.face_rate, escalation: c.escalation,
+    rsf: c.rsf, term_months: c.term_months, face_rate: c.face_rate, escalation: c.escalation, expense_structure: c.expense_structure,
     free_rent_months: c.free_rent_months, ti_allowance_psf: c.ti_allowance_psf, opex_psf: c.opex_psf,
     parking_ratio: p.ratio, parking_rate: p.rate, parking_spaces: p.spaces, discount_rate: c.discount_rate
   });
 }
 
-// `comp` is the fresh HubSpot mapping (metrics not yet computed).
-async function upsertComp(orgId, comp) {
+// `comp` is the fresh HubSpot mapping (metrics not yet computed). `opts.tenantIsFallback`
+// is true when comp.tenant is only the deal name (no company came back) — it may seed
+// a new comp but must never overwrite a stored tenant.
+async function upsertComp(orgId, comp, opts) {
+  opts = opts || {};
   const sel = "comps?org_id=eq." + encodeURIComponent(orgId) +
     "&external_source=eq.hubspot&external_id=eq." + encodeURIComponent(comp.external_id) + "&select=*&limit=1";
   const found = await rest(sel);
@@ -94,6 +97,7 @@ async function upsertComp(orgId, comp) {
     Object.keys(comp).forEach((k) => {
       if (["redaction", "parking", "options", "building_id", "building_name", "notes"].indexOf(k) >= 0) return;
       if (blank(comp[k])) return;
+      if (k === "tenant" && opts.tenantIsFallback) return; // deal title is not a tenant name
       if (k === "escalation" && (!comp[k] || comp[k].type === "none")) return; // HubSpot blank → keep stored
       upd[k] = comp[k];
     });
@@ -122,6 +126,11 @@ async function upsertComp(orgId, comp) {
     method: "POST", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
     body: JSON.stringify(Object.assign({ org_id: orgId }, comp))
   });
+  // A concurrent delivery for the same deal inserted first (unique org+external id):
+  // look it up again and take the merge path instead of dropping these values.
+  if (!ins.ok && !opts.retried && (ins.status === 409 || /23505/.test(String(ins.text || "")))) {
+    return upsertComp(orgId, comp, Object.assign({}, opts, { retried: true }));
+  }
   return { ok: ins.ok, action: "created", draft: draft, error: ins.ok ? null : (ins.text || ins.status) };
 }
 
@@ -168,7 +177,7 @@ exports.handler = async (event) => {
 
       const tenantName = await companyName(deal);
       const comp = dealToComp(deal, { tenantName: tenantName });
-      const r = await upsertComp(orgId, comp);
+      const r = await upsertComp(orgId, comp, { tenantIsFallback: !tenantName });
       results.push({ id, action: r.action, draft: r.draft, invoiced: invoiced, ok: r.ok, error: r.error });
     } catch (e) {
       results.push({ id, error: (e && e.message) || "failed" });

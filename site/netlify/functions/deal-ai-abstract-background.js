@@ -171,8 +171,10 @@ exports.handler = async (event) => {
 
   // Ownership before ANY write to the deal's abstract (service_role bypasses RLS).
   let deal = null;
-  try { const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id&limit=1"); deal = r.data && r.data[0]; } catch (e) {}
-  if (!deal || deal.owner_id !== user.id) { console.log("ai-abstract: deal not owned by user"); await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
+  try { const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id,org_id&limit=1"); deal = r.data && r.data[0]; } catch (e) {}
+  // same rule as can_access_deal(): the owner, an org admin of the deal's org, or a platform admin
+  const canAccess = deal && (deal.owner_id === user.id || user.role === "platform_admin" || (user.role === "org_admin" && deal.org_id === user.org_id));
+  if (!canAccess) { console.log("ai-abstract: deal not owned by user"); await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
 
   const meta = { filename: body.filename || null, source_path: storagePath };
   if (!process.env.ANTHROPIC_API_KEY) { console.log("ai-abstract: ANTHROPIC_API_KEY not set"); await failAbstract(dealId, "ANTHROPIC_API_KEY is not set on the site", meta); return { statusCode: 500, body: "no key" }; }
@@ -219,8 +221,9 @@ exports.handler = async (event) => {
 
   // does an abstract already exist for this deal?
   let existing = null;
-  try { const r = await sb.rest("lease_abstracts?deal_id=eq." + dealId + "&select=id,data&order=created_at&limit=1"); existing = r.ok && r.data && r.data[0]; } catch (e) {}
-  // a placeholder left by an earlier FAILED read has no broker-typed fields — fill it
+  try { const r = await sb.rest("lease_abstracts?deal_id=eq." + dealId + "&select=id,data,tenant_name,landlord_name,premises,size_sf,commencement_date,expiration_date,base_rent_psf,security_deposit,escalations,options,key_dates&order=created_at&limit=1"); existing = r.ok && r.data && r.data[0]; } catch (e) {}
+  // a placeholder left by an earlier FAILED read — fill it, but only the columns still
+  // empty: the broker may have typed terms into it since (Save doesn't clear the flag)
   const placeholder = !!(existing && existing.data && existing.data.__ai_placeholder);
 
   const fields = {
@@ -242,9 +245,17 @@ exports.handler = async (event) => {
         body: JSON.stringify({ data: mergedData, updated_at: new Date().toISOString() })
       });
     } else if (existing && placeholder) {
+      const fill = {};
+      Object.keys(fields).forEach((k) => {
+        const cur = existing[k];
+        const empty = cur == null || cur === "" || (k === "key_dates" && Array.isArray(cur) && !cur.length);
+        if (empty) fill[k] = fields[k];
+      });
+      const phData = Object.assign({}, existing.data || {}, { __ai: aiMeta });
+      delete phData.__ai_placeholder; delete phData.__ai_error;
       w = await sb.rest("lease_abstracts?id=eq." + existing.id, {
         method: "PATCH", headers: WHDR,
-        body: JSON.stringify(Object.assign({}, fields, { data: { __ai: aiMeta }, updated_at: new Date().toISOString() }))
+        body: JSON.stringify(Object.assign(fill, { data: phData, updated_at: new Date().toISOString() }))
       });
     } else {
       // create a pre-filled abstract for the broker to verify; keep it hidden from the client

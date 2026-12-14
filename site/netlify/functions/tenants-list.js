@@ -69,17 +69,23 @@ async function fetchTenants() {
 }
 
 // Snapshot history for a set of company ids, grouped by id (ascending by time).
+// Each chunk is paged so Supabase's per-response row cap can't silently drop the
+// newest rows (the ones the score depends on).
+const SNAP_PAGE = 1000;
 async function fetchSnapshots(orgId, ids) {
   const byId = {};
   ids.forEach(id => { byId[id] = []; });
   for (let i = 0; i < ids.length; i += 200) { // chunk to keep the URL sane
     const chunk = ids.slice(i, i + 200);
     const inList = "(" + chunk.map(encodeURIComponent).join(",") + ")";
-    const r = await rest("tenant_intel_snapshots?org_id=eq." + encodeURIComponent(orgId) +
-      "&hs_company_id=in." + inList +
-      "&select=hs_company_id,captured_at,headcount&order=captured_at.asc");
-    if (r.ok && Array.isArray(r.data)) {
+    for (let offset = 0; offset < 100000; offset += SNAP_PAGE) {
+      const r = await rest("tenant_intel_snapshots?org_id=eq." + encodeURIComponent(orgId) +
+        "&hs_company_id=in." + inList +
+        "&select=hs_company_id,captured_at,headcount&order=captured_at.asc,id.asc" +
+        "&limit=" + SNAP_PAGE + "&offset=" + offset);
+      if (!r.ok || !Array.isArray(r.data)) break;
       for (const row of r.data) (byId[row.hs_company_id] = byId[row.hs_company_id] || []).push(row);
+      if (r.data.length < SNAP_PAGE) break;
     }
   }
   return byId;

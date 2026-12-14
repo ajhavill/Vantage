@@ -33,6 +33,10 @@ ok(/base_rnet/.test(PC.message(r)) && /typo/.test(PC.message(r)), "the message p
 r = PC.check("{{TENANT_NAME}} {{BASE_YEAR}}", { TENANT_NAME: "Acme", BASE_YEAR: "", client: "Acme" });
 ok(r.doubleBrace && r.blank.length === 1 && r.blank[0].label === "Base year", "letterhead-style templates are checked the same way");
 
+// Tracked-change deletions and field instructions are never merged, so they are not checked
+r = PC.check(PC.xmlToText('<w:p><w:del><w:r><w:delText>{{BASE_RENT}}</w:delText></w:r></w:del><w:r><w:t>{{BASE_RENT_PSF_MONTH}}</w:t></w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:p>'), { BASE_RENT_PSF_MONTH: "4.25" });
+eq(r.unknown, [], "a deleted tag under Track Changes is not reported as unknown");
+
 // The real template in the repo: every tag it uses must be one the app fills.
 const tpl = path.join(__dirname, "..", "Havill-Co-Proposal-Template.docx");
 if (fs.existsSync(tpl)) {

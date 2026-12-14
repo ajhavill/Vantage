@@ -62,9 +62,9 @@
   /* ---- issue-month helpers ('YYYY-MM') ---- */
   function ymKey(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
   function nextIssueKey() {
-    var d = new Date();
-    if (d.getDate() > 7) d.setMonth(d.getMonth() + 1);
-    d.setDate(1);
+    var d = new Date(), late = d.getDate() > 7;
+    d.setDate(1); // before the month bump, so Jan 30 doesn't roll past February
+    if (late) d.setMonth(d.getMonth() + 1);
     return ymKey(d);
   }
   function ymAdd(ym, n) {
@@ -638,8 +638,10 @@
       if (r.error) { alert("Couldn't save the issue: " + sbErr(r.error)); return; }
       if (markSent) {
         // stamp this issue's kept clips as shipped
-        sb.from("bd_clips").update({ status: "used", month_used: ym }).eq("issue_month", ym).eq("status", "kept")
-          .then(function () { loadClips(true); });
+        // (clips with no month belong to the next issue, so they ship with it too)
+        var q = sb.from("bd_clips").update({ status: "used", month_used: ym }).eq("status", "kept");
+        q = ym === nextIssueKey() ? q.or("issue_month.eq." + ym + ",issue_month.is.null") : q.eq("issue_month", ym);
+        q.then(function () { loadClips(true); });
       } else loadClips(true);
     });
   }
@@ -1055,6 +1057,10 @@
           if (r.error) return;
           var live = r.data || [];
           if (!live.length) { stopPoll(); loadScans(true); return; }
+          // A scan that finished while another is still running drops out of
+          // `live` — reload so its results show (polling carries on).
+          var liveIds = live.map(function (row) { return row.id; });
+          if ((S.scans || []).some(function (s) { return (s.status === "queued" || s.status === "running") && liveIds.indexOf(s.id) < 0; })) { loadScans(true); return; }
           // Keep the chips' status labels fresh while we wait.
           var changed = false;
           live.forEach(function (row) {
@@ -1179,7 +1185,8 @@
     var headers = ["Name", "Company Domain Name", "Website URL", "Industry", "Description",
       "Street Address", "City", "State/Region", "Postal Code",
       "Number of Employees", "Headcount", "Estimated RSF", "Vantage Building ID"];
-    var buildingId = scan.building_name || scan.address || "";
+    // The catalog id (what tenants-list / Renewals join on), never a name or address.
+    var buildingId = scan.building_id || "";
     var out = rows.map(function (r) {
       return [
         r.company, r.domain, r.website, r.industry,
@@ -2041,10 +2048,13 @@
     var next = nextIssueKey();
     var upcoming = [next, ymAdd(next, 1), ymAdd(next, 2)];
     (S.issues || []).forEach(function (i) {
-      if (i.status !== "sent" && upcoming.indexOf(i.issue_month) < 0 && i.issue_month >= next) upcoming.push(i.issue_month);
+      // an unsent past issue stays reachable so it can still be finished / marked sent
+      if (i.status !== "sent" && upcoming.indexOf(i.issue_month) < 0) upcoming.push(i.issue_month);
     });
     (S.clips || []).forEach(function (c) {
-      if (c.issue_month && upcoming.indexOf(c.issue_month) < 0 && c.issue_month >= next) upcoming.push(c.issue_month);
+      if (c.issue_month && upcoming.indexOf(c.issue_month) < 0 &&
+          (c.issue_month >= next || ((c.status === "new" || c.status === "kept") && !(issueRow(c.issue_month) && issueRow(c.issue_month).status === "sent"))))
+        upcoming.push(c.issue_month);
     });
     upcoming.sort();
     var sent = (S.issues || []).filter(function (i) { return i.status === "sent"; }).map(function (i) { return i.issue_month; }).sort().reverse();

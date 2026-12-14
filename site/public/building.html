@@ -417,7 +417,18 @@
           return sb.from('building_media').insert({ building_id:buildingId, kind:kind, storage_path:path, url:url, title:(label||null) });
         })
         .then(function(ins){ if(ins && ins.error) throw ins.error; next(); })
-        .catch(function(e){ setStatus('Upload failed: '+(e.message||e), true); btn.disabled=false; });
+        .catch(function(e){
+          var done = i - 1; // files before this one are already saved
+          btn.disabled=false;
+          if(done > 0){
+            // The first files are in: drop the selection so a retry can't upload them twice.
+            (clearEls || []).forEach(function(el){ if(el && el.type === 'file') el.value = ''; });
+            setStatus('Uploaded '+done+' of '+arr.length+'; "'+file.name+'" failed: '+(e.message||e)+'. Choose the remaining files and upload again.', true);
+            refresh();
+          } else {
+            setStatus('Upload failed: '+(e.message||e), true);
+          }
+        });
     }
     next();
   }
@@ -427,7 +438,11 @@
     btn.disabled = true; setStatus('Removing…');
     sb.from('building_media').delete().eq('id', id)
       .then(function(res){ if(res.error) throw res.error; if(path) return sb.storage.from(BUCKET).remove([path]); })
-      .then(function(){ setStatus('Removed ✓'); refresh(); })
+      .then(function(r){
+        // supabase-js reports storage failures as {error}, it doesn't throw — and the bucket is public
+        if(r && r.error){ setStatus('Removed from the list, but the file may still be reachable by its link: '+(r.error.message||r.error), true); refresh(); return; }
+        setStatus('Removed ✓'); refresh();
+      })
       .catch(function(e){ setStatus('Could not remove: '+(e.message||e), true); btn.disabled=false; });
   }
 

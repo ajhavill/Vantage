@@ -27,7 +27,12 @@
   var OPTIONAL = { notes: 1, proposal_body: 1, TENANT_WEBSITE: 1, opex: 1 };
 
   // Word stores a typed tag across several XML runs; dropping the markup rejoins it.
-  function xmlToText(xml) { return String(xml || "").replace(/<[^>]+>/g, ""); }
+  // Tracked-change deletions and field instructions are never merged, so they are left out.
+  function xmlToText(xml) {
+    return String(xml || "")
+      .replace(/<w:(delText|instrText)\b[^>]*>[\s\S]*?<\/w:\1>/g, "")
+      .replace(/<[^>]+>/g, "");
+  }
 
   // Every distinct tag name in the template text, for the given brace style.
   function tagsIn(text, doubleBrace) {

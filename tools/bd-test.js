@@ -351,5 +351,175 @@ ok(bd.newsMatches("Summit relocates headquarters to Irvine - LA Business Journal
 ok(!bd.newsMatches("Local firm wins award - Acme Staffing Expansion Weekly", "Acme Staffing"), "the publisher's name is not the story");
 ok(!bd.newsMatches("Acme Staffing books a dentist appointment drive", "Acme Staffing"), "'appointment' is not 'appoints'");
 
-console.log(failed ? "\n" + failed + "/" + n + " FAILED" : "\nAll " + n + " assertions passed.");
-process.exit(failed ? 1 : 0);
+// Summary runs once everything below (sync or async blocks) has finished.
+process.on("beforeExit", () => {
+  console.log(failed ? "\n" + failed + "/" + n + " FAILED" : "\nAll " + n + " assertions passed.");
+  process.exit(failed ? 1 : 0);
+});
+
+/* ---------- status only moves forward (reply after a meeting) ---------- */
+(async () => {
+  const sbMod = require("../site/netlify/functions/_sb.js");
+  const warm = require("../site/netlify/functions/_warm.js");
+  eq(warm._notBelow("responded", { responded: 1, meeting: 2, client: 3 }), "responded,meeting,client", "a reply may not overwrite responded/meeting/client");
+  eq(warm._notBelow("meeting", { responded: 1, meeting: 2, client: 3 }), "meeting,client", "a meeting may not overwrite meeting/client");
+  // a tiny PostgREST stand-in: one enrollment row, one tenancy row, honours eq / not.in filters on PATCH
+  const rows = { prospect_enrollments: { id: "e1", status: "meeting" }, prospect_tenancies: { id: "t1", outreach_status: "meeting", last_contact_date: null } };
+  const touches = [];
+  const realRest = sbMod.rest;
+  sbMod.rest = async (path, o) => {
+    const [table, qs] = path.split("?"); const method = (o && o.method) || "GET";
+    if (method === "POST") { if (table === "prospect_touches") touches.push(JSON.parse(o.body)); return { ok: true, status: 201, data: [] }; }
+    const row = rows[table];
+    if (method === "PATCH" && row) {
+      const pass = [...new URLSearchParams(qs)].every(([k, v]) => {
+        if (k === "org_id") return true;
+        const m = /^not\.in\.\((.*)\)$/.exec(v); if (m) return !m[1].split(",").includes(String(row[k]));
+        return v === "eq." + row[k];
+      });
+      if (pass) Object.assign(row, JSON.parse(o.body));
+    }
+    return { ok: true, status: 200, data: null };
+  };
+  try {
+    const enr = { id: "e1", tenancy_id: "t1", contact_id: "c1", company_id: "co1", contact: { full_name: "Pat Example" }, company: { name: "Acme" } };
+    const out = await warm.markWarm("org", enr, { reason: "Replied to your email", pause: true, source: "manual", key: "reply", call: false,
+      touch: { type: "email", direction: "inbound", outcome: "replied", notes: "hi" } });
+    ok(out.ok, "a reply after a meeting is processed");
+    eq(rows.prospect_enrollments.status, "meeting", "a reply after a meeting leaves the enrollment at meeting");
+    ok(!!rows.prospect_enrollments.last_reply_at && rows.prospect_enrollments.warm === true, "the reply itself is still recorded on the enrollment");
+    eq(rows.prospect_tenancies.outreach_status, "meeting", "a reply after a meeting leaves the tenancy at meeting");
+    ok(!!rows.prospect_tenancies.last_contact_date, "the tenancy's last contact date still moves");
+    ok(touches.length === 1 && touches[0].outcome === "replied", "the inbound reply is logged as a touch");
+    rows.prospect_enrollments.status = "active"; rows.prospect_tenancies.outreach_status = "in_program";
+    await warm.markWarm("org", enr, { reason: "Replied", pause: true, call: false });
+    eq([rows.prospect_enrollments.status, rows.prospect_tenancies.outreach_status], ["responded", "responded"], "a first reply still moves active -> responded");
+    await warm.markWarm("org", enr, { reason: "Meeting held", pause: true, status: "meeting", call: false });
+    eq([rows.prospect_enrollments.status, rows.prospect_tenancies.outreach_status], ["meeting", "meeting"], "a meeting still moves responded -> meeting");
+  } finally { sbMod.rest = realRest; }
+})().catch((e) => { failed++; console.error("FAIL — forward-only block threw: " + e.message); });
+
+/* ---------- bd-queue-act: one request per row (no double sends) ---------- */
+// Two sends (or dones, or overlapping Approve-alls) for the same row used to both
+// read it as pending and both act. Each now claims the row with one conditional
+// update first. bd-queue-act is loaded against its OWN faked _sb (in memory,
+// yields between calls so requests interleave) so it can't disturb other async
+// blocks that stub the shared _sb; Resend is faked — nothing leaves the machine.
+(async () => {
+  const path = require("path");
+  const FN = path.join(__dirname, "../site/netlify/functions/");
+  const sbPath = require.resolve(FN + "_sb.js"), actPath = require.resolve(FN + "bd-queue-act.js");
+  const ORG = "o1", rows = {}; let emails = 0, enrGets = 0, resendFails = false;
+  const tick = () => new Promise((r) => setImmediate(r));
+  const match = (row, qs) => [...new URLSearchParams(qs)].every(([k, v]) => {
+    if (["select", "limit", "order"].includes(k)) return true;
+    const m = /^(eq|in|lt)\.(.*)$/.exec(v); if (!m) return true;
+    if (m[1] === "eq") return String(row[k]) === m[2];
+    if (m[1] === "in") return m[2].replace(/^\(|\)$/g, "").split(",").includes(String(row[k]));
+    return String(row[k]) < m[2];
+  });
+  const fakeSb = {
+    configured: () => true,
+    brokerFromToken: async () => ({ id: "u1", org_id: ORG }),
+    rest: async (p, o) => {
+      o = o || {}; await tick();
+      const [table, qs] = p.split("?");
+      if (table === "prospect_enrollments" && (o.method || "GET") === "GET") enrGets++;
+      if (table !== "bd_queue") return { status: 200, ok: true, data: [], text: "" };
+      const hit = Object.values(rows).filter((r) => match(r, qs || ""));
+      if (o.method === "PATCH") { const b = JSON.parse(o.body); hit.forEach((r) => Object.assign(r, b)); }
+      return { status: 200, ok: true, data: hit.map((r) => Object.assign({}, r)), text: "" };
+    }
+  };
+  const realSbEntry = require.cache[sbPath];
+  delete require.cache[actPath];
+  require.cache[sbPath] = { id: sbPath, filename: sbPath, loaded: true, exports: fakeSb };
+  let act;
+  try { act = require(actPath).handler; }
+  finally { if (realSbEntry) require.cache[sbPath] = realSbEntry; else delete require.cache[sbPath]; delete require.cache[actPath]; }
+
+  const saved = { fetch: globalThis.fetch, key: process.env.RESEND_API_KEY, from: process.env.RESEND_FROM };
+  globalThis.fetch = async (url) => {
+    if (!String(url).includes("api.resend.com")) throw new Error("unexpected fetch " + url);
+    await tick(); emails++;
+    return resendFails ? new Response("nope", { status: 500 }) : new Response("{}", { status: 200 });
+  };
+  process.env.RESEND_API_KEY = "test"; process.env.RESEND_FROM = "t@example.com";
+  const call = async (b) => JSON.parse((await act({ httpMethod: "POST", body: JSON.stringify(Object.assign({ token: "t" }, b)) })).body);
+  const mk = (id, o) => { rows[id] = Object.assign({ id: id, org_id: ORG, status: "pending", touch_type: "email", source: "manual", step: null, email: "pat@example.com",
+    subject: "Hi", body: "Hello Pat, a real note.", step_label: "Note", sent_at: null, updated_at: "2000-01-01T00:00:00Z" }, o); };
+  try {
+    mk("e1");
+    let rs = await Promise.all([call({ action: "send", id: "e1" }), call({ action: "send", id: "e1" })]);
+    eq(emails, 1, "two sends at the same moment send the email once");
+    ok(rs.filter((r) => r.ok).length === 1 && rs.filter((r) => /already being handled/.test(r.error || "")).length === 1, "the second send is told the row is already being handled");
+    eq(rows.e1.status, "sent", "the raced row ends up sent");
+
+    mk("c1", { touch_type: "call", enrollment_id: "en1" });
+    rs = await Promise.all([call({ action: "done", id: "c1" }), call({ action: "done", id: "c1" }), call({ action: "skip", id: "c1" })]);
+    eq(enrGets, 1, "a done racing another done and a skip moves the person on once");
+    ok(rs.filter((r) => r.ok).length === 1, "only one of three racing requests acts");
+
+    emails = 0; resendFails = true; mk("e2", { status: "failed" });
+    let r1 = await call({ action: "send", id: "e2" });
+    ok(/Resend 500/.test(r1.error || "") && rows.e2.status === "failed" && rows.e2.sent_at === null && /Resend 500/.test(rows.e2.error || ""), "a failed send rolls the claim back to failed, with the error");
+    resendFails = false; r1 = await call({ action: "send", id: "e2" });
+    ok(r1.ok && rows.e2.status === "sent" && emails === 2, "and it can be sent again afterwards");
+
+    emails = 0; ["a1", "a2", "a3"].forEach((id) => mk(id, { source: "cadence" }));
+    rs = await Promise.all([call({ action: "send_all" }), call({ action: "send_all" }), call({ action: "send", id: "a2" })]);
+    eq(emails, 3, "overlapping Approve-alls plus a single send: each email goes out once");
+    ok(["a1", "a2", "a3"].every((id) => rows[id].status === "sent"), "all three Approve-all rows end up sent");
+  } finally {
+    globalThis.fetch = saved.fetch;
+    if (saved.key === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = saved.key;
+    if (saved.from === undefined) delete process.env.RESEND_FROM; else process.env.RESEND_FROM = saved.from;
+  }
+})().catch((e) => { failed++; console.error("FAIL — bd-queue-act race block threw: " + (e && e.stack || e)); });
+
+/* ---------- builder edits: a step the person already got is never re-sent ---------- */
+(() => {
+  const ID1 = "aaaaaaaa-0000-0000-0000-000000000001";
+  const row = (id, step, day, type, label) => ({ id: id, step: step, day_offset: day, touch_type: type, label: label, subject: "s", body: label });
+  const v1 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t2", 2, 9, "call", "Call"), row(ID1, 3, 15, "email", "Email 1"), row("t4", 4, 28, "email", "Email 2")]);
+  eq(v1[2].id, ID1, "a builder step keeps its template id");
+  let plan = bd.planProspectTouches([enr({ step: 2, next_touch_date: "2026-07-01" })], v1, TODAY);
+  const key = plan.rows[0].dedup_key;
+  ok(/\|s/.test(key) && key.split("|").pop() === "d15.0", "the drafted key names the builder step and still ends in its day");
+  // the broker moves Email 1 from day 15 to day 18
+  const v2 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t2", 2, 9, "call", "Call"), row(ID1, 3, 18, "email", "Email 1"), row("t4", 4, 28, "email", "Email 2")]);
+  eq(bd.doneFromKey(key, v2), 3, "moving a finished step to a later day still counts it as done");
+  plan = bd.planProspectTouches([enr({ step: 3, last_key: key, next_touch_date: "2026-07-01" })], v2, TODAY);
+  eq(plan.rows[0].step_label, "Step 4/4 — Email 2", "…so Email 1 is not drafted a second time");
+  // the step was deleted: the day tag decides, as before
+  const v3 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t2", 2, 9, "call", "Call"), row("t4", 4, 28, "email", "Email 2")]);
+  eq(bd.doneFromKey(key, v3), 2, "a deleted step falls back to the day tag");
+
+  // HubSpot roster: same protection, while HubSpot still holds the drafted position
+  const hc = (over) => Object.assign({ id: "701", properties: { email: "h@x.com", firstname: "Hal", marketing_program_step: "3", next_touch_date: "2026-07-01" } }, over || {});
+  let h = bd.planTouches([hc()], v1, TODAY);
+  ok(/^701\|4\|2026-07-01\|st4\|d28\.0$/.test(h.rows[0].dedup_key), "a HubSpot key names the builder step too");
+  const hk = "701|3|2026-07-01|s" + ID1 + "|d15.0";
+  const v4 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t0", 9, 5, "call", "Early call"), row("t2", 2, 9, "call", "Call"), row(ID1, 3, 15, "email", "Email 1"), row("t4", 4, 28, "email", "Email 2")]);
+  h = bd.planTouches([hc({ last_key: hk, last_step: 3 })], v4, TODAY);
+  eq(h.rows[0].step_label, "Step 5/5 — Email 2", "HubSpot: a step added earlier doesn't re-send Email 1");
+  h = bd.planTouches([hc({ last_key: hk, last_step: 2 })], v4, TODAY);
+  eq(h.rows[0].step, 4, "HubSpot: a step changed by hand in HubSpot wins over the last touch");
+  h = bd.planTouches([hc({ properties: { email: "h@x.com", marketing_program_step: "0", next_touch_date: "2026-07-01" } })],
+    bd.stepsFrom([{ step: 1, day_offset: 1, touch_type: "email", label: "E", subject: "s", body: "Space in {{submarket}}." }]), TODAY);
+  eq(h.rows[0].body, "Space in .", "no submarket on the HubSpot contact merges blank, never a made-up market");
+})();
+
+/* ---------- unfinished drafts never go out ---------- */
+ok(bd.isPlaceholderEmail({ body: "Thanks — I'll have both to you by [day].", step_label: "Meeting follow-up" }), "a [placeholder] left in the body blocks the send");
+ok(bd.isPlaceholderEmail({ body: "Hi", subject: "Re [company]", step_label: "x" }), "a [placeholder] in the subject blocks it too");
+ok(!bd.isPlaceholderEmail({ body: "Hi Pat, numbers attached.", subject: "Snapshot", step_label: "x" }), "a finished email still sends");
+
+/* ---------- news notes quote the headline, not the publisher ---------- */
+{
+  const d = require("../site/netlify/functions/bd-signals.js")._draft(
+    { contact: { first_name: "Jane" }, company: { name: "Acme Corp" } },
+    { title: "Acme Corp raises $20M Series B - TechCrunch", url: "https://example.com/a" });
+  ok(d.body.indexOf("\"Acme Corp raises $20M Series B\"") > 0 && d.body.indexOf("TechCrunch") < 0, "the publisher suffix is dropped from the quoted headline");
+  ok(d.signal_note.indexOf("TechCrunch") < 0, "…and from the note on the row");
+}

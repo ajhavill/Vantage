@@ -13,7 +13,7 @@
   var ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNpYW9xanZ2eHVja3l4cHhmdHd0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI2OTU5MTMsImV4cCI6MjA5ODI3MTkxM30.HgWjVlB9e0rYgX-MCTee16UV5tZ6m-pCXXjwY1cu3b0";
   var ENDPOINT = "/.netlify/functions/deal-ai-assist";
 
-  var SB = null, history = [], busy = false, chips = [], ctx = { dealId: null, label: "your pipeline" }, started = false;
+  var SB = null, history = [], busy = false, gen = 0, inflight = null, chips = [], ctx = { dealId: null, label: "your pipeline" }, started = false;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return (s == null ? "" : String(s)).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
@@ -38,7 +38,21 @@
     }
     closeL(); return html;
   }
-  function render(t) { return (window.marked && window.marked.parse) ? window.marked.parse(t) : mdMini(t); }
+  // marked does not sanitize: model output can echo raw HTML (or a javascript:
+  // link) from a note, email or document it was shown. Parse into an inert
+  // <template> (nothing runs there) and keep only plain formatting tags.
+  var SAFE_TAGS = /^(P|BR|HR|STRONG|B|EM|I|DEL|S|CODE|PRE|UL|OL|LI|H[1-6]|BLOCKQUOTE|A|TABLE|THEAD|TBODY|TR|TH|TD|SPAN)$/;
+  function sanitize(html) {
+    var t = document.createElement("template"); t.innerHTML = html;
+    [].slice.call(t.content.querySelectorAll("*")).forEach(function (el) {
+      if (!SAFE_TAGS.test(el.tagName)) { if (el.parentNode) el.parentNode.replaceChild(document.createTextNode(el.textContent || ""), el); return; }
+      var href = el.tagName === "A" ? (el.getAttribute("href") || "") : "";
+      [].slice.call(el.attributes).forEach(function (a) { el.removeAttribute(a.name); });
+      if (/^(https?:|mailto:)/i.test(href.trim())) { el.setAttribute("href", href); el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener noreferrer"); }
+    });
+    return t.innerHTML;
+  }
+  function render(t) { return (window.marked && window.marked.parse) ? sanitize(window.marked.parse(t)) : mdMini(t); }
 
   function getSB() {
     if (window.vantageSB) return window.vantageSB;
@@ -177,7 +191,12 @@
     } catch (e) { card.className = "van-act err"; card.innerHTML = '<div class="van-act-l">⚠️ ' + esc((e && e.message) || "Failed.") + '</div>'; }
     var mm = $("vanMsgs"); if (mm) mm.scrollTop = mm.scrollHeight;
   }
-  function clearChat() { history = []; var m = $("vanMsgs"); if (m) m.innerHTML = ""; greet(); }
+  // gen invalidates a request still in flight, so its late reply can't land in the fresh chat
+  function clearChat() {
+    gen++; if (inflight) { try { inflight.abort(); } catch (e) {} inflight = null; }
+    busy = false; var sb = $("vanSend"); if (sb) sb.disabled = false;
+    history = []; var m = $("vanMsgs"); if (m) m.innerHTML = ""; greet();
+  }
 
   async function send(preset) {
     if (busy) return;
@@ -186,13 +205,15 @@
     if (ta && preset == null) { ta.value = ""; ta.style.height = "auto"; }
     push("user", text); history.push({ role: "user", content: text });
     busy = true; var sb = $("vanSend"); if (sb) sb.disabled = true;
+    var myGen = gen;
     var thinking = push("assistant", '<span class="van-dots"><i></i><i></i><i></i></span>', true);
     try {
       var client = getSB(); var s = client ? await client.auth.getSession() : null;
       var token = s && s.data && s.data.session ? s.data.session.access_token : null;
+      if (myGen !== gen) return;   // cleared while getting the session
       if (!token) { if (thinking) thinking.remove(); push("assistant", "⚠️ Please sign in to Vantage first, then ask me again.", true); busy = false; if (sb) sb.disabled = false; return; }
       var askedDealId = ctx.dealId || null;
-      var ctrl = new AbortController(); var to = setTimeout(function () { ctrl.abort(); }, 45000);
+      var ctrl = new AbortController(); inflight = ctrl; var to = setTimeout(function () { ctrl.abort(); }, 45000);
       var res = await fetch(ENDPOINT, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token: token, dealId: askedDealId, question: text, today: localToday(), history: history.slice(0, -1).filter(function (h) { return h.content && String(h.content).trim(); }).slice(-6) }),
@@ -200,6 +221,8 @@
       });
       clearTimeout(to);
       var data = await res.json().catch(function () { return null; });
+      if (myGen !== gen) return;   // the chat was cleared (or the deal changed) meanwhile
+      inflight = null;
       if (thinking) thinking.remove();
       if (!data || data.error) { push("assistant", "⚠️ " + esc((data && data.error) || "Something went wrong. Please try again."), true); }
       else {
@@ -214,6 +237,8 @@
         }
       }
     } catch (e) {
+      if (myGen !== gen) return;
+      inflight = null;
       if (thinking) thinking.remove();
       push("assistant", (e && e.name === "AbortError") ? "⚠️ That took too long — try a shorter question." : "⚠️ " + esc((e && e.message) || "Network error."), true);
     }
@@ -224,7 +249,14 @@
   function open() { var p = $("vanPanel"); if (!p) return; p.classList.add("open"); var f = $("vanFab"); if (f) f.style.display = "none"; updateHeader(); if (!$("vanMsgs").children.length) greet(); setTimeout(function () { var t = $("vanText"); if (t) t.focus(); }, 60); }
   function close() { var p = $("vanPanel"); if (p) p.classList.remove("open"); var f = $("vanFab"); if (f) f.style.display = "inline-flex"; }
   function toggle() { var p = $("vanPanel"); if (!p) return; p.classList.contains("open") ? close() : open(); }
-  function setContext(c) { ctx = { dealId: (c && c.dealId) || null, label: (c && c.label) || "your pipeline" }; if ($("vanPanel") && $("vanPanel").classList.contains("open")) updateHeader(); }
+  function setContext(c) {
+    var prev = ctx.dealId;
+    ctx = { dealId: (c && c.dealId) || null, label: (c && c.label) || "your pipeline" };
+    // another deal: start a fresh chat, so one client's terms never ride along as history for the next
+    var m = $("vanMsgs");
+    if (prev && ctx.dealId && ctx.dealId !== prev && (history.length || busy || (m && m.children.length))) clearChat();
+    if ($("vanPanel") && $("vanPanel").classList.contains("open")) updateHeader();
+  }
 
   function init() { if (started) return; started = true; injectCSS(); injectDOM(); }
   window.Van = { init: init, toggle: toggle, open: open, close: close, setContext: setContext, clear: clearChat };

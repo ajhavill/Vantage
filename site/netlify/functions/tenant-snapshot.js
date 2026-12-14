@@ -28,6 +28,10 @@ exports.handler = async (event) => {
   const companyId = String(body.companyId || "");
   if (!/^\d{1,20}$/.test(companyId)) return json(400, { error: "Bad company id." });
 
+  // Number('') / Number(null) are 0 — a blank box must not be saved as "0 people".
+  if (body.headcount === null || body.headcount === undefined || String(body.headcount).trim() === "") {
+    return json(400, { error: "Enter a headcount." });
+  }
   const headcount = Number(body.headcount);
   if (!Number.isInteger(headcount) || headcount < 0 || headcount > 10000000) {
     return json(400, { error: "Headcount must be a whole number of people." });

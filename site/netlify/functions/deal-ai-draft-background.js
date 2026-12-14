@@ -150,12 +150,14 @@ exports.handler = async (event) => {
   // defense in depth: service_role bypasses RLS, so verify this broker owns the deal
   let deal = null;
   try {
-    const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id,client_name&limit=1");
+    const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id,org_id,client_name&limit=1");
     deal = r.data && r.data[0];
   } catch (e) { /* leave null */ }
   // Nothing is written until ownership is proven: a failure note must never land
   // in someone else's proposal.
-  if (!deal || deal.owner_id !== user.id) { await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
+  // same rule as can_access_deal(): the owner, an org admin of the deal's org, or a platform admin
+  const canAccess = deal && (deal.owner_id === user.id || user.role === "platform_admin" || (user.role === "org_admin" && deal.org_id === user.org_id));
+  if (!canAccess) { await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
   // and the proposal must be one of this deal's
   let propOk = false;
   try { const pr = await sb.rest("proposals?id=eq." + proposalId + "&deal_id=eq." + dealId + "&select=id&limit=1"); propOk = !!(pr.ok && pr.data && pr.data[0]); } catch (e) { /* leave false */ }
@@ -170,7 +172,7 @@ exports.handler = async (event) => {
     "back empty (null for economics numbers, an empty string \"\" for details), which renders as an intentionally blank " +
     "space in the document for the broker to complete. Rules: " +
     "term_months is the lease term in months (broker may say years — 5 years = 60). " +
-    "base_rent_psf and opex_psf are dollars per square foot per MONTH. If the source states a yearly rate (\"per year\", \"/yr\", \"annually\", or an office rate above about $15/SF with no period given), divide it by 12; if it gives only a total monthly rent, divide that by the square footage. " +
+    "base_rent_psf and opex_psf are dollars per square foot per MONTH. If the source states a yearly rate (\"per year\", \"/yr\", \"annually\", or an office rate above about $15/SF with no period given, or an opex/NNN charge above about $3/SF with no period given — opex is usually quoted yearly), divide it by 12; if it gives only a total monthly rent, divide that by the square footage. " +
     "annual_escalation_pct is the yearly increase percent as a bare number (\"3% bumps\" = 3). " +
     "rent_basis must be one of: " + RENT_BASES.join(", ") + " (FSG for full service gross) or null. " +
     "details values are strings exactly as the broker gave them, or \"\" if the broker did not state them — never guess. " +
@@ -211,11 +213,16 @@ exports.handler = async (event) => {
     annual_escalation_pct: numOrNull(ec.annual_escalation_pct),
     free_rent_months: numOrNull(ec.free_rent_months), ti_psf: numOrNull(ec.ti_psf), created_by: user.id
   };
-  const ins = await sb.rest("proposal_rounds", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-    body: JSON.stringify(row)
-  });
+  // a thrown network error must not escape: Netlify would retry the whole run
+  // (another paid Claude call, another round)
+  let ins;
+  try {
+    ins = await sb.rest("proposal_rounds", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify(row)
+    });
+  } catch (e) { ins = { ok: false, text: e.message || String(e) }; }
   if (!ins.ok) {
     console.log("ai-draft: round insert failed:", ins.text);
     // failRound logs to bd_job_runs AND leaves a visible note round for the broker

@@ -140,7 +140,8 @@ async function extractWithClaude(pdfB64, filename) {
     },
     body: JSON.stringify({
       model: "claude-opus-4-8",
-      max_tokens: 8000,
+      // adaptive thinking shares this budget; 8000 could be eaten by thinking alone
+      max_tokens: 16000,
       thinking: { type: "adaptive" },
       output_config: { effort: "high", format: { type: "json_schema", schema: SCHEMA } },
       system: SYSTEM,
@@ -159,20 +160,34 @@ async function extractWithClaude(pdfB64, filename) {
     err.status = res.status;
     throw err;
   }
+  if (!data || typeof data !== "object") throw new Error("the AI service sent back an unreadable reply — try again");
   if (data.stop_reason === "refusal") throw new Error("The model's safety system declined this request.");
+  if (data.stop_reason === "max_tokens") throw new Error("the brochure was too long to read in one go — split it and file the parts separately");
   const textBlock = (data.content || []).filter((b) => b.type === "text")[0];
   if (!textBlock || !textBlock.text) throw new Error("No extraction returned.");
-  return JSON.parse(textBlock.text);
+  try { return JSON.parse(textBlock.text); } catch (e) { throw new Error("the AI's answer was incomplete — try again"); }
 }
 
 // Write the job's outcome back to the row (service_role). Always clears the
 // staged PDF so multi-MB blobs don't linger. The browser polls this row.
+// sb.rest resolves on a non-2xx reply, so check it: a rejected PATCH (e.g. a
+// result jsonb won't store) must not leave the row 'queued' for the browser to
+// wait out — fall back to a plain error so the row always leaves 'queued'.
 async function finishJob(jobId, patch) {
-  await sb.rest("deal_brochure_extracts?id=eq." + encodeURIComponent(jobId), {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-    body: JSON.stringify(Object.assign({ pdf_b64: null }, patch))
-  });
+  const write = async (p) => {
+    try {
+      return await sb.rest("deal_brochure_extracts?id=eq." + encodeURIComponent(jobId), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+        body: JSON.stringify(Object.assign({ pdf_b64: null }, p))
+      });
+    } catch (e) { return { ok: false, text: e.message || String(e) }; }
+  };
+  const r = await write(patch);
+  if (r.ok) return;
+  console.log("brochure-extract: job update failed:", r.text);
+  const r2 = await write({ status: "error", error: "The brochure was read, but the result couldn't be saved — try the upload again." });
+  if (!r2.ok) console.log("brochure-extract: fallback job update failed:", r2.text);
 }
 
 // Background function: Netlify replies 202 to the caller before this runs, so
@@ -190,15 +205,19 @@ exports.handler = async (event) => {
 
   // Load the staged job row (service_role bypasses RLS, so verify ownership:
   // the row's org must be the caller's org — same defense-in-depth as deal fns).
-  let job = null, profile = null;
-  try {
-    const r = await sb.rest("deal_brochure_extracts?id=eq." + encodeURIComponent(jobId) + "&select=id,org_id,filename,pdf_b64,status&limit=1");
-    job = r.data && r.data[0];
-    const p = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
-    profile = p.data && p.data[0];
-  } catch (e) { /* handled below */ }
+  // brokerFromToken already read the caller's profile (org_id) — no second lookup
+  // that could fail transiently and strand the row as 'queued'. One retry on the
+  // job read for the same reason.
+  let job = null;
+  for (let attempt = 0; attempt < 2 && !job; attempt++) {
+    try {
+      const r = await sb.rest("deal_brochure_extracts?id=eq." + encodeURIComponent(jobId) + "&select=id,org_id,filename,pdf_b64,status&limit=1");
+      job = r.data && r.data[0];
+      if (r.ok) break;   // a clean "no such row" needs no retry
+    } catch (e) { /* retry once, then handled below */ }
+  }
   if (!job) { console.log("brochure-extract: job not found", jobId); return { statusCode: 404, body: "no job" }; }
-  if (!profile || !profile.org_id || profile.org_id !== job.org_id) {
+  if (!user.org_id || user.org_id !== job.org_id) {
     console.log("brochure-extract: job/org mismatch");
     return { statusCode: 403, body: "forbidden" };
   }

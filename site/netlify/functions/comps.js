@@ -27,6 +27,7 @@ const PRODUCT_TYPES = ["retail", "office", "industrial", "flex", "lab"];
 
 function n(v) { const x = typeof v === "number" ? v : parseFloat(v); return isFinite(x) ? x : null; }
 function nn(v) { const x = n(v); return x == null ? null : x; } // numeric-or-null
+function nonneg(v) { const x = n(v); return x == null || x < 0 ? null : x; } // table CHECKs reject negatives
 function s(v, max) { return v == null ? null : String(v).slice(0, max || 200); }
 function bool(v) { return v === true || v === "true" || v === 1 || v === "1"; }
 
@@ -59,12 +60,12 @@ function normalizeComp(raw) {
     product_type: PRODUCT_TYPES.includes(String(raw.product_type || "").toLowerCase()) ? String(raw.product_type).toLowerCase() : null,
     tenant: s(raw.tenant, 200),
     suite: s(raw.suite, 80),
-    rsf: nn(raw.rsf),
+    rsf: nonneg(raw.rsf),
     execution_date: parseDate(raw.execution_date),
-    term_months: n(raw.term_months) == null ? null : Math.round(n(raw.term_months)),
+    term_months: nonneg(raw.term_months) == null ? null : Math.round(nonneg(raw.term_months)),
     face_rate: nn(raw.face_rate),
     escalation: escalation,
-    free_rent_months: nn(raw.free_rent_months),
+    free_rent_months: nonneg(raw.free_rent_months),
     ti_allowance_psf: nn(raw.ti_allowance_psf),
     expense_structure: STRUCTURES.includes(raw.expense_structure) ? raw.expense_structure : null,
     base_year: raw.base_year == null || raw.base_year === "" ? null : Math.round(n(raw.base_year) || 0),
@@ -83,7 +84,7 @@ function normalizeComp(raw) {
   const forMath = {
     rsf: rec.rsf, term_months: rec.term_months, face_rate: rec.face_rate,
     escalation: rec.escalation, free_rent_months: rec.free_rent_months,
-    ti_allowance_psf: rec.ti_allowance_psf, opex_psf: rec.opex_psf,
+    ti_allowance_psf: rec.ti_allowance_psf, opex_psf: rec.opex_psf, expense_structure: rec.expense_structure,
     parking_ratio: parking.ratio, parking_rate: parking.rate, parking_spaces: parking.spaces,
     discount_rate: rec.discount_rate
   };

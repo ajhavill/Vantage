@@ -178,9 +178,17 @@ async function scanWithClaude(job) {
       continue;
     }
 
-    const textBlock = (data.content || []).filter(function (b) { return b.type === "text"; }).pop();
-    if (!textBlock || !textBlock.text) throw new Error("No result returned.");
-    return parseJSONLoose(textBlock.text);
+    // With web search on, the answer arrives as many text blocks (one per
+    // cited span and the text between them): the JSON is all the text after the
+    // last search, joined back together.
+    const blocks = data.content || [];
+    let lastTool = -1;
+    blocks.forEach(function (b, i) { if (b && b.type !== "text") lastTool = i; });
+    const join = function (list) { return list.filter(function (b) { return b && b.type === "text"; }).map(function (b) { return b.text || ""; }).join(""); };
+    let text = join(blocks.slice(lastTool + 1));
+    if (!text.trim()) text = join(blocks);
+    if (!text.trim()) throw new Error("No result returned.");
+    return parseJSONLoose(text);
   }
   throw new Error("The research pass didn't finish in time. Try a smaller board, or split the photo.");
 }
@@ -314,13 +322,18 @@ exports.handler = async (event) => {
   }
   job.photos = photos;
 
-  // Claim the job before the long pass so a duplicate invoke bails at the
-  // status check above rather than running the research (and the bill) twice.
-  await sb.rest("bd_directory_scans?id=eq." + encodeURIComponent(jobId), {
+  // Claim the job before the long pass so a duplicate invoke never runs the
+  // research (and the bill) twice: only the request whose update moved the row
+  // out of 'queued' goes on.
+  const claim = await sb.rest("bd_directory_scans?id=eq." + encodeURIComponent(jobId) + "&status=eq.queued", {
     method: "PATCH",
-    headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+    headers: { "Content-Type": "application/json", Prefer: "return=representation" },
     body: JSON.stringify({ status: "running" })
   });
+  if (!claim.ok || !Array.isArray(claim.data) || !claim.data.length) {
+    console.log("bd-directory-scan: job already claimed");
+    return { statusCode: 200, body: "done" };
+  }
 
   let result;
   try {
