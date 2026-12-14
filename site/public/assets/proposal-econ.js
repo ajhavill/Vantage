@@ -53,12 +53,12 @@
     var out = [];
     function add(k, v) { if (v != null && v !== "") out.push({ k: k, v: String(v) }); }
     add("Structure", basisLabel(e));
-    add("Base", money(e.base_rent_psf) ? money(e.base_rent_psf) + "/SF" : null);
-    add("Opex", money(e.opex_psf) ? money(e.opex_psf) + "/SF" : null);
+    add("Base", money(e.base_rent_psf) ? money(e.base_rent_psf) + "/SF/mo" : null);   // rent is per month everywhere
+    add("Opex", money(e.opex_psf) ? money(e.opex_psf) + "/SF/mo" : null);
     // Only worth a chip when there is an opex load to add — with no opex the
     // gross equivalent is just the base rent again, and two identical dollar
     // figures side by side reads like a bug.
-    if (num(e.opex_psf)) add("≈ Gross", money(grossEquiv(e)) + "/SF");
+    if (num(e.opex_psf)) add("≈ Gross", money(grossEquiv(e)) + "/SF/mo");
     add("Size", num(e.size_sf) == null ? null : Number(e.size_sf).toLocaleString() + " SF");
     add("Term", term(e));
     add("Escalation", num(e.annual_escalation_pct) == null ? null : num(e.annual_escalation_pct) + "%");

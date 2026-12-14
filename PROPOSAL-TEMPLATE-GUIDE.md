@@ -36,7 +36,7 @@ just come through blank.
 | `{tenant}` | same as `{client}` (alias) | Northpoint Analytics, Inc. |
 | `{building}` | the building (or proposal title) | The Water Garden |
 | `{rent_structure}` | the rent basis | FSG |
-| `{base_rent}` | starting base rent (per SF/yr) | $5.25 |
+| `{base_rent}` | starting base rent, per SF **per month** | $5.25 |
 | `{opex}` | opex / NNN load (per SF/yr) | $12.00 |
 | `{gross_rent}` | base + opex (per SF/yr) | $17.25 |
 | `{size_sf}` | size | 9,500 |
@@ -97,7 +97,7 @@ bits with tags. For example:
 > (`{size_sf}` RSF) on the following terms:
 >
 > - Term: `{term_months}` months
-> - Base Rent: `{base_rent}`/SF/yr, `{rent_structure}`, with `{escalation}` annual increases
+> - Base Rent: `{base_rent}`/SF/mo, `{rent_structure}`, with `{escalation}` annual increases
 > - Free Rent: `{free_rent}` months
 > - Tenant Improvement Allowance: `{ti}`/SF
 >

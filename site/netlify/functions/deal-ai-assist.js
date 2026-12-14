@@ -34,7 +34,7 @@ async function callClaude(system, messages) {
 
 function fmtRound(r) {
   return "  - Round " + r.round_no + " (" + (r.from_party === "landlord" ? "Landlord" : "Tenant") + ", " + (r.status || "") + "): " +
-    "basis " + (r.rent_basis || "?") + ", base " + psf(r.base_rent_psf) + "/SF, opex " + psf(r.opex_psf) +
+    "basis " + (r.rent_basis || "?") + ", base " + psf(r.base_rent_psf) + "/SF/mo, opex " + psf(r.opex_psf) + "/SF/mo" +
     ", size " + (r.size_sf != null ? r.size_sf + " SF" : "n/a") + ", term " + (r.term_months != null ? r.term_months + "mo" : "n/a") +
     ", esc " + (r.annual_escalation_pct != null ? r.annual_escalation_pct + "%" : "n/a") +
     ", free " + (r.free_rent_months != null ? r.free_rent_months + "mo" : "n/a") + ", TI " + (r.ti_psf != null ? psf(r.ti_psf) : "n/a") +
@@ -87,7 +87,7 @@ async function dealContext(dealId, userId) {
   if (openTasks.length) t += "\nOPEN TASKS:\n" + openTasks.map((x) => "  - [task_id:" + x.id + "] " + x.title + (x.due_date ? (" (due " + x.due_date + ")") : "")).join("\n") + "\n";
 
   if (abst) t += "\nLEASE ABSTRACT: premises " + (abst.premises || "n/a") + ", size " + (abst.size_sf != null ? abst.size_sf + " SF" : "n/a") +
-    ", term " + (abst.commencement_date || "?") + " to " + (abst.expiration_date || "?") + ", base " + psf(abst.base_rent_psf) +
+    ", term " + (abst.commencement_date || "?") + " to " + (abst.expiration_date || "?") + ", base " + psf(abst.base_rent_psf) + "/SF/mo" +
     ", escalations " + (abst.escalations || "n/a") + (abst.options ? ("; options: " + abst.options) : "") + "\n";
 
   return { label: deal.client_name || "this deal", text: t };
@@ -128,7 +128,7 @@ const ACTIONS_DOC =
   "- set_step_status: params {step_id, status 'done'|'active'|'pending'|'na'}  (use 'done' to check a step off)\n" +
   "- set_stage: params {stage 'needs'|'touring'|'evaluating'|'proposals'|'negotiation'|'executed'|'dead'}\n" +
   "- update_commission: params {commission_amount, commission_pct, commission_status 'pending'|'invoiced'|'paid', deal_value}  (include only the fields being set)\n" +
-  "- add_round: params {proposal_id, from_party 'tenant'|'landlord', rent_basis 'FSG'|'MG'|'IG'|'NNN'|'NN'|'N'|'GROSS'|'ABS'|'OTHER', base_rent_psf, opex_psf, size_sf, term_months, annual_escalation_pct, free_rent_months, ti_psf, summary}  (include the numbers the broker gave; omit unknowns)\n" +
+  "- add_round: params {proposal_id, from_party 'tenant'|'landlord', rent_basis 'FSG'|'MG'|'IG'|'NNN'|'NN'|'N'|'GROSS'|'ABS'|'OTHER', base_rent_psf ($/SF per MONTH), opex_psf ($/SF per MONTH), size_sf, term_months, annual_escalation_pct, free_rent_months, ti_psf, summary}  (include the numbers the broker gave; omit unknowns)\n" +
   "- open_model: params {} — opens the interactive occupancy/financial model for the current deal (it is already auto-populated from the deal's proposals + lease abstract, so you don't need to fill anything). Propose this when the broker asks to model, run the numbers, compare the options, see the financial analysis, or 'model stay-vs-go'.";
 
 function okJSON(obj) { return { statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) }; }

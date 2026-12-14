@@ -74,7 +74,7 @@ async function extractWithClaude(src, filename) {
     "actually stated in the document — never infer or invent a number; if a term isn't stated, return null for it. " +
     "Normalize the rent structure to one of: " + RENT_BASES.join(", ") + " (FSG = full-service gross / base-year stop; " +
     "MG = modified gross; NNN = triple net; use OTHER + rent_basis_label only if none fit). base_rent_psf and opex_psf " +
-    "are annual $/SF. term_months in months. free_rent_months in months. ti_psf is the tenant-improvement allowance in " +
+    "are dollars per square foot per MONTH. If the source states a yearly rate (\"per year\", \"/yr\", \"annually\", or an office rate above about $15/SF with no period given), divide it by 12; if it gives only a total monthly rent, divide that by the square footage. term_months in months. free_rent_months in months. ti_psf is the tenant-improvement allowance in " +
     "$/SF. Set from_party to 'landlord' for a landlord/listing-side proposal (the usual case) or 'tenant' if it is the " +
     "tenant's own offer. Put anything economically important that doesn't fit the structured fields — renewal/expansion " +
     "options, parking, opex exclusions, holdover, contingencies — into `notable` as short phrases. `summary` is 1-2 " +

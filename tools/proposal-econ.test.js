@@ -23,14 +23,14 @@ console.log("[2] a full FSG round — the Water Garden terms actually on file");
 {
   const e = { rent_basis: "FSG", base_rent_psf: 3.25, opex_psf: null, size_sf: 6000,
               term_months: 60, annual_escalation_pct: 3, free_rent_months: 3, ti_psf: 60 };
-  eq("summary", P.summaryLine(e), "FSG · $3.25/SF · 6,000 SF · 5 years · 3% · 3 mo · $60.00/SF");
+  eq("summary", P.summaryLine(e), "FSG · $3.25/SF/mo · 6,000 SF · 5 years · 3% · 3 mo · $60.00/SF");
   ok("no redundant gross when opex is unknown", P.summaryLine(e).indexOf("$3.25") === P.summaryLine(e).lastIndexOf("$3.25"));
 }
 
 console.log("[3] NNN with an opex load gets a gross equivalent");
 {
   const e = { rent_basis: "NNN", base_rent_psf: 2.9, opex_psf: 0.85, size_sf: 4200, term_months: 84 };
-  eq("summary", P.summaryLine(e), "NNN · $2.90/SF · $0.85/SF · $3.75/SF · 4,200 SF · 7 years");
+  eq("summary", P.summaryLine(e), "NNN · $2.90/SF/mo · $0.85/SF/mo · $3.75/SF/mo · 4,200 SF · 7 years");
   eq("gross", P.grossEquiv(e), 3.75);
 }
 
