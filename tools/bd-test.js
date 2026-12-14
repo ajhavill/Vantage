@@ -18,12 +18,13 @@ const TODAY = new Date("2026-07-24T00:00:00Z");
 const DEF = bd.DEFAULT_STEPS;
 
 /* ---------- default program integrity ---------- */
-ok(DEF.length === 10, "default program has 10 steps");
-eq(DEF.map((s) => s.day_offset), [1, 9, 15, 22, 28, 35, 41, 48, 54, 61], "default day offsets are the D1..D61 schedule");
+ok(DEF.length === 8, "default program has 8 steps");
+eq(DEF.filter((s) => s.type === "call").length, 2, "default program makes exactly two cold calls");
+eq(DEF.map((s) => s.day_offset), [1, 9, 15, 28, 35, 41, 48, 61], "default day offsets are the D1..D61 schedule");
 eq(DEF.map((s) => s.type),
-   ["mail", "call", "email", "call", "email", "mail", "call", "email", "call", "email"],
+   ["mail", "call", "email", "email", "mail", "call", "email", "email"],
    "default touch sequence matches the v2 program");
-eq(DEF.map((s) => s.pos), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "default steps are positioned 1..10");
+eq(DEF.map((s) => s.pos), [1, 2, 3, 4, 5, 6, 7, 8], "default steps are positioned 1..8");
 
 /* ---------- stepsFrom (builder rows -> engine steps) ---------- */
 let steps = bd.stepsFrom([
@@ -34,8 +35,8 @@ let steps = bd.stepsFrom([
 eq(steps.map((s) => s.label), ["Brochure", "Ring them", "Ask"], "rows sort by day_offset, not row order");
 eq(steps.map((s) => s.pos), [1, 2, 3], "positions renumber after sorting");
 eq(steps[2].subject, "Coffee?", "subject carried through");
-eq(bd.stepsFrom([]).length, 10, "no rows falls back to the default program");
-eq(bd.stepsFrom(null).length, 10, "null rows falls back to the default program");
+eq(bd.stepsFrom([]).length, 8, "no rows falls back to the default program");
+eq(bd.stepsFrom(null).length, 8, "null rows falls back to the default program");
 
 // rows missing day_offset (legacy) sort after dated rows, by step
 steps = bd.stepsFrom([
@@ -107,8 +108,8 @@ r = bd.planTouches([contact("4", { email: "d@x.com", next_touch_date: "2026-07-2
 ok(r.rows.length === 0 && /paused/.test(r.skipped[0].why), "paused contact skipped");
 
 // finished program skipped — and honors a SHORTER builder program
-r = bd.planTouches([contact("5", { email: "e@x.com", next_touch_date: "2026-07-24", marketing_program_step: "10" })], DEF, TODAY);
-ok(r.rows.length === 0 && r.skipped[0].why === "program complete", "step 10 of 10 = complete");
+r = bd.planTouches([contact("5", { email: "e@x.com", next_touch_date: "2026-07-24", marketing_program_step: "8" })], DEF, TODAY);
+ok(r.rows.length === 0 && r.skipped[0].why === "program complete", "step 8 of 8 = complete");
 let three = bd.stepsFrom([
   { step: 1, day_offset: 1, touch_type: "mail", label: "A", body: "a" },
   { step: 2, day_offset: 8, touch_type: "call", label: "B", body: "b" },
@@ -140,11 +141,11 @@ let a = bd.advance(1, DEF, TODAY);
 eq(a.next_touch_date, "2026-08-01", "default: after step 1 (D1), next touch in 8 days (D9)");
 eq(a.next_touch_type, "Call", "default step 2 is a Call");
 ok(!a.done, "not done after step 1");
-a = bd.advance(9, DEF, TODAY);
-eq(a.next_touch_type, "Email", "default step 10 is an Email");
-eq(a.next_touch_date, "2026-07-31", "after step 9, breakup email in 7 days");
-a = bd.advance(10, DEF, TODAY);
-ok(a.done && a.next_touch_date === null, "default step 10 finishes the program");
+a = bd.advance(7, DEF, TODAY);
+eq(a.next_touch_type, "Email", "default step 8 is an Email");
+eq(a.next_touch_date, "2026-08-06", "after step 7, breakup email in 13 days");
+a = bd.advance(8, DEF, TODAY);
+ok(a.done && a.next_touch_date === null, "default step 8 finishes the program");
 a = bd.advance("junk", DEF, TODAY);
 ok(!a.done && a.step === 1, "garbage position treated as 1, engine keeps moving");
 
@@ -235,6 +236,37 @@ eq(startDate(FRI, 14, 15), "2026-07-24", "15 per day: the 15th is still today");
 eq(startDate(FRI, 15, 15), "2026-07-27", "the 16th rolls past the weekend to Monday");
 eq(startDate(FRI, 45, 15), "2026-07-29", "batches continue one weekday at a time");
 eq(startDate(new Date("2026-07-25T00:00:00Z"), 0, 15), "2026-07-27", "a weekend start moves to Monday");
+
+/* ---------- letters: address block ---------- */
+eq(bd.mailAddress({ full_name: "Pat Example" }, { name: "Acme Staffing Group" }, { suite: "400", building: { address: "100 Main St", city: "Springfield", state: "CA", zip: "90000" } }),
+  "Pat Example\nAcme Staffing Group\n100 Main St, Suite 400\nSpringfield, CA 90000", "letter goes to the leased premises by default");
+eq(bd.mailAddress({ full_name: "Pat Example", mail_street: "9 Home Rd", mail_city: "Shelbyville", mail_state: "CA", mail_zip: "90001" }, { name: "Acme" }, { suite: "400", building: { address: "100 Main St" } }),
+  "Pat Example\nAcme\n9 Home Rd\nShelbyville, CA 90001", "a contact's own mailing address wins");
+pp = bd.planProspectTouches([enr()], P_STEPS, TODAY);
+ok(/100 Main St, Suite 400/.test(pp.rows[0].mail_address), "a drafted letter carries its address");
+pp = bd.planProspectTouches([enr({ step: 2 })], P_STEPS, TODAY);
+ok(pp.rows[0].touch_type === "email" && pp.rows[0].mail_address === null, "emails carry no mailing address");
+
+/* ---------- news triggers ---------- */
+eq(bd.plainCompanyName("Acme Staffing Group, Inc."), "Acme Staffing Group", "legal suffix is dropped");
+ok(bd.newsMatches("Acme Staffing raises $20M Series B", "Acme Staffing, LLC"), "funding headline naming the company matches");
+ok(bd.newsMatches("Acme Staffing to relocate headquarters downtown", "Acme Staffing"), "a move matches");
+ok(!bd.newsMatches("Acme Staffing sponsors local 5K", "Acme Staffing"), "no trigger word -> no match");
+ok(!bd.newsMatches("Bigacme Staffing expands", "Acme Staffing"), "the name must be whole words");
+ok(!bd.newsMatches("Rival firm expands into Springfield", "Acme Staffing"), "a headline that doesn't name the company is ignored");
+ok(!bd.newsMatches("ABC expands", "ABC"), "very short names are too ambiguous to match");
+const rss = bd.parseRss('<rss><channel><item><title><![CDATA[A &amp; B expands]]></title><link>https://x.test/1</link><pubDate>Sat, 12 Dec 2026 10:00:00 GMT</pubDate><source url="u">Wire</source></item><item><title>Second</title><link>https://x.test/2</link></item></channel></rss>');
+ok(rss.length === 2 && rss[0].title === "A & B expands" && rss[0].url === "https://x.test/1" && rss[0].source === "Wire", "RSS items parse with entities decoded");
+ok(rss[1].published === null, "a missing date parses as null, not a bogus date");
+
+/* ---------- contact lookup ranking ---------- */
+ok(bd.titleRank("Chief Executive Officer") > bd.titleRank("Office Manager") && bd.titleRank("Office Manager") > bd.titleRank("Analyst"), "decision-makers outrank others");
+eq(bd.titleRank(""), 0, "no title ranks last");
+
+/* ---------- reply detection ---------- */
+const addrOf = require("../site/netlify/functions/bd-replies.js")._addrOf;
+eq(addrOf("Pat Example <Pat@Example.com>"), "pat@example.com", "From header reduces to a lowercase address");
+eq(addrOf("pat@example.com"), "pat@example.com", "a bare address passes through");
 
 console.log(failed ? "\n" + failed + "/" + n + " FAILED" : "\nAll " + n + " assertions passed.");
 process.exit(failed ? 1 : 0);

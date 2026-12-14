@@ -5,7 +5,8 @@
 // bd_templates rows: label, day_offset (ordering truth), touch_type, copy, and
 // an optional attachment. The engine works off a STEPS array built by
 // stepsFrom(rows); DEFAULT_STEPS (the original v2 10-step program) is the
-// fallback when an org has no rows.
+// fallback when an org has no rows. It carries TWO calls: Andrew's rule is at
+// most two cold calls per program; any further call comes from a warm signal.
 //
 // State contract (unchanged): HubSpot marketing_program_step = the POSITION of
 // the last COMPLETED step (1-based, empty/0 = not started); next_touch_date is
@@ -18,12 +19,10 @@ var DEFAULT_STEPS = [
   { day_offset: 1,  type: "mail",  label: "Brochure + hand-written note" },
   { day_offset: 9,  type: "call",  label: "Call #1 — reference the brochure (VM ok, bridge email after)" },
   { day_offset: 15, type: "email", label: "Email #1 — submarket snapshot" },
-  { day_offset: 22, type: "call",  label: "Call #2 — no voicemail" },
   { day_offset: 28, type: "email", label: "Email #2 — building-specific hook" },
   { day_offset: 35, type: "mail",  label: "Unique-value letter, hand-signed" },
-  { day_offset: 41, type: "call",  label: "Call #3 — VM referencing the letter" },
+  { day_offset: 41, type: "call",  label: "Call #2 — VM referencing the letter" },
   { day_offset: 48, type: "email", label: "Email #3 — direct meeting ask" },
-  { day_offset: 54, type: "call",  label: "Call #4 — no voicemail" },
   { day_offset: 61, type: "email", label: "Email #4 — professional breakup" }
 ].map(function (s, i) { return { pos: i + 1, day_offset: s.day_offset, type: s.type, label: s.label, subject: null, body: s.label, attachment_path: null }; });
 
@@ -216,6 +215,7 @@ function planProspectTouches(enrollments, steps, today) {
       building: b.address || "",
       suite: (e.tenancy && e.tenancy.suite) || ""
     };
+    var mailTo = step.type === "mail" ? mailAddress(c, co, e.tenancy) : null;
     rows.push({
       hs_contact_id: null,
       hs_company_id: null,
@@ -233,11 +233,72 @@ function planProspectTouches(enrollments, steps, today) {
       subject: step.type === "email" ? mergeTemplate(step.subject || step.label, ctx) : null,
       body: mergeTemplate(step.body || step.label, ctx),
       attachment_path: step.attachment_path || null,
+      mail_address: mailTo,
       status: "pending",
       dedup_key: "p:" + e.contact_id + "|" + step.pos + "|" + iso(due)
     });
   });
   return { rows: rows, skipped: skipped, complete: complete };
+}
+
+// The address block for a letter, one line per row. The contact's own mailing
+// address wins when there is one; otherwise the leased premises.
+function mailAddress(contact, company, tenancy) {
+  var c = contact || {}, b = (tenancy && tenancy.building) || {};
+  var name = c.full_name || ((c.first_name || "") + " " + (c.last_name || "")).trim();
+  var lines = [name, (company && company.name) || ""];
+  if (c.mail_street) {
+    lines.push(c.mail_street + (c.mail_suite ? ", Suite " + c.mail_suite : ""));
+    lines.push([c.mail_city, [c.mail_state, c.mail_zip].filter(Boolean).join(" ")].filter(Boolean).join(", "));
+  } else {
+    var suite = tenancy && tenancy.suite;
+    lines.push((b.address || "") + (suite ? ", Suite " + suite : ""));
+    lines.push([b.city, [b.state, b.zip].filter(Boolean).join(" ")].filter(Boolean).join(", "));
+  }
+  return lines.filter(function (x) { return x && String(x).trim(); }).join("\n");
+}
+
+// Company names as they appear in headlines: legal suffixes dropped.
+function plainCompanyName(name) {
+  return String(name || "").replace(/[,.]/g, " ").replace(/\b(inc|incorporated|llc|l l c|llp|lp|corp|corporation|co|company|ltd|pllc|pc|apc|plc|group|holdings)\b\s*$/i, "").replace(/\s+/g, " ").trim();
+}
+
+var NEWS_TRIGGERS = /\b(rais(e|es|ed|ing)|funding|series [a-f]\b|acquir|acquisition|merg(e|er|es|ed)|expan(d|ds|sion|ding)|relocat|headquarter|new office|moves? (to|into)|moving|leas(e|es|ed|ing)|hir(es|ed|ing)|layoffs?|names? .* (ceo|cfo|coo|president)|appoints?|ipo|opens?)/i;
+
+// Is this headline a real trigger for this company? The plain company name must
+// appear as whole words, and the headline must mention a move, money or people
+// change. Names shorter than 4 letters are too ambiguous to match on.
+function newsMatches(title, companyName) {
+  var name = plainCompanyName(companyName);
+  if (name.length < 4) return false;
+  var esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!new RegExp("(^|[^a-z0-9])" + esc + "([^a-z0-9]|$)", "i").test(String(title || ""))) return false;
+  return NEWS_TRIGGERS.test(String(title || ""));
+}
+
+// Minimal RSS reader for a news search feed: [{title, url, source, published}].
+function parseRss(xml) {
+  var out = [], m, re = /<item>([\s\S]*?)<\/item>/g;
+  function tag(block, t) {
+    var x = new RegExp("<" + t + "[^>]*>([\\s\\S]*?)<\\/" + t + ">").exec(block);
+    if (!x) return "";
+    return x[1].replace(/^<!\[CDATA\[|\]\]>$/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").trim();
+  }
+  while ((m = re.exec(String(xml || "")))) {
+    var d = new Date(tag(m[1], "pubDate"));
+    out.push({ title: tag(m[1], "title"), url: tag(m[1], "link"), source: tag(m[1], "source"), published: isNaN(d) ? null : d.toISOString() });
+  }
+  return out;
+}
+
+// Rank a job title for "who decides on the lease": higher is better.
+function titleRank(title) {
+  var t = String(title || "").toLowerCase();
+  if (/\b(ceo|chief executive|founder|owner|president|managing (partner|director|member)|principal)\b/.test(t)) return 5;
+  if (/\b(coo|chief operating|cfo|chief financial|chief of staff)\b/.test(t)) return 4;
+  if (/\b(real estate|facilit|workplace|office manager|operations)\b/.test(t)) return 3;
+  if (/\b(vp|vice president|director|partner|general counsel|controller)\b/.test(t)) return 2;
+  return t ? 1 : 0;
 }
 
 // Pick who to enroll for a tenancy's company: a lease decision-maker first,
@@ -254,4 +315,5 @@ function pickContact(contacts) {
 }
 
 module.exports = { DEFAULT_STEPS: DEFAULT_STEPS, stepsFrom: stepsFrom, isPaused: isPaused, mergeTemplate: mergeTemplate, planTouches: planTouches, advance: advance, toDate: toDate, iso: iso, addDays: addDays,
-  stepBlocked: stepBlocked, nextAllowedStep: nextAllowedStep, planProspectTouches: planProspectTouches, pickContact: pickContact };
+  stepBlocked: stepBlocked, nextAllowedStep: nextAllowedStep, planProspectTouches: planProspectTouches, pickContact: pickContact,
+  mailAddress: mailAddress, plainCompanyName: plainCompanyName, newsMatches: newsMatches, parseRss: parseRss, titleRank: titleRank };

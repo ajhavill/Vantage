@@ -1,0 +1,93 @@
+// Vantage — bd-replies (Netlify SCHEDULED function; also "Check now" from BD).
+//
+// Reply detection. Looks in the Gmail mailbox that outreach replies land in for
+// messages FROM anyone currently in outreach. A reply stops that person's
+// sequence, marks them warm, and puts a call on today's list with the first
+// line of what they wrote.
+//
+// It only reads: message ids, the From header and Gmail's short snippet. It
+// never sends, labels, or changes mail.
+//
+// Idle until these are set in Netlify (never in the repo):
+//   GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN
+// (an OAuth client with the gmail.readonly scope, authorized once for the
+// mailbox). Also SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY.
+
+const sb = require("./_sb");
+const warm = require("./_warm");
+
+const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
+function configured() { return !!(process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN); }
+
+async function accessToken() {
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: process.env.GMAIL_CLIENT_ID, client_secret: process.env.GMAIL_CLIENT_SECRET,
+      refresh_token: process.env.GMAIL_REFRESH_TOKEN, grant_type: "refresh_token" }).toString()
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j.access_token) throw new Error("Gmail sign-in failed (" + res.status + "): " + String(j.error_description || j.error || "").slice(0, 120));
+  return j.access_token;
+}
+async function gmail(tok, path) {
+  const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/" + path, { headers: { Authorization: "Bearer " + tok } });
+  if (!res.ok) throw new Error("Gmail " + res.status + " on " + path.split("?")[0]);
+  return res.json();
+}
+// "Pat Example <pat@example.com>" -> "pat@example.com"
+function addrOf(from) {
+  const m = /<([^>]+)>/.exec(String(from || ""));
+  return (m ? m[1] : String(from || "")).trim().toLowerCase();
+}
+
+exports.handler = async (event) => {
+  const who = await warm.caller(event);
+  if (!who) return { statusCode: 401, body: "unauthorized" };
+  const org = await warm.orgId();
+  if (!org) return okJSON({ ok: false, error: "No org found." });
+  if (!configured()) {
+    await warm.logRun(org, "bd-replies", false, "Gmail isn't connected — reply detection idle", null);
+    return okJSON({ ok: false, error: "Gmail isn't connected yet (GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN)." });
+  }
+
+  // Everyone still in outreach who has an email address.
+  const er = await sb.rest("prospect_enrollments?org_id=eq." + org + "&status=eq.active&select=" + encodeURIComponent(warm.ENR_SELECT) + "&limit=2000");
+  if (!er.ok) { await warm.logRun(org, "bd-replies", false, "roster read failed (" + er.status + ")", null); return okJSON({ ok: false, error: "Couldn't read the outreach roster." }); }
+  const byEmail = {};
+  (er.data || []).forEach((e) => { const a = e.contact && e.contact.work_email; if (a) byEmail[String(a).trim().toLowerCase()] = e; });
+  const emails = Object.keys(byEmail);
+
+  let replies = 0, checked = 0;
+  try {
+    const tok = emails.length ? await accessToken() : null;
+    for (let i = 0; i < emails.length; i += 25) {
+      const q = "from:(" + emails.slice(i, i + 25).join(" OR ") + ") newer_than:3d -in:sent";
+      const list = await gmail(tok, "messages?maxResults=50&q=" + encodeURIComponent(q));
+      for (const m of (list.messages || [])) {
+        const msg = await gmail(tok, "messages/" + m.id + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Auto-Submitted");
+        checked++;
+        const h = {}; ((msg.payload && msg.payload.headers) || []).forEach((x) => { h[x.name.toLowerCase()] = x.value; });
+        // out-of-office and other machine replies are not a person raising their hand
+        if (h["auto-submitted"] && h["auto-submitted"].toLowerCase() !== "no") continue;
+        if (/^(automatic reply|auto[- ]?reply|out of (the )?office|undeliverable|delivery status)/i.test(h.subject || "")) continue;
+        const enr = byEmail[addrOf(h.from)];
+        if (!enr) continue;
+        delete byEmail[addrOf(h.from)]; // one reply is enough
+        const snippet = String(msg.snippet || "").replace(/\s+/g, " ").slice(0, 200);
+        const out = await warm.markWarm(org, enr, {
+          reason: "Replied to your email", detail: "Subject: " + (h.subject || "") + "\nThey wrote: " + snippet,
+          pause: true, source: "manual", key: "reply",
+          touch: { type: "email", direction: "inbound", outcome: "replied", notes: snippet }
+        });
+        if (out.ok) replies++;
+      }
+    }
+  } catch (e) {
+    await warm.logRun(org, "bd-replies", false, String(e.message || e).slice(0, 300), { watching: emails.length, replies: replies });
+    return okJSON({ ok: false, error: String(e.message || e) });
+  }
+  const counts = { watching: emails.length, messages_checked: checked, replies: replies };
+  await warm.logRun(org, "bd-replies", true, who + " run", counts);
+  return okJSON({ ok: true, counts: counts });
+};
+exports._addrOf = addrOf;
