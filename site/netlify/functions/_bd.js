@@ -68,7 +68,9 @@ function stepsFrom(rows) {
 function isPlaceholderEmail(row) {
   var body = String((row && row.body) || "").trim();
   if (!body) return true;
-  if (/\[[^\]\n]+\]/.test(body + " " + ((row && row.subject) || ""))) return true;
+  // "[fill this in]" gaps are only in program and hand-written drafts; a news note
+  // quotes a real headline, which may carry "[Updated]" and must still send
+  if (!(row && row.source === "signal") && /\[[^\]\n]+\]/.test(body + " " + ((row && row.subject) || ""))) return true;
   var label = String((row && row.step_label) || "").replace(/^Step \d+\/\d+ — /, "").trim();
   return !!label && body === label;
 }

@@ -254,7 +254,7 @@
     ctx = { dealId: (c && c.dealId) || null, label: (c && c.label) || "your pipeline" };
     // another deal: start a fresh chat, so one client's terms never ride along as history for the next
     var m = $("vanMsgs");
-    if (ctx.dealId !== prev && (history.length || busy || (m && m.children.length))) clearChat();
+    if (prev && ctx.dealId && ctx.dealId !== prev && (history.length || busy || (m && m.children.length))) clearChat();
     if ($("vanPanel") && $("vanPanel").classList.contains("open")) updateHeader();
   }
 

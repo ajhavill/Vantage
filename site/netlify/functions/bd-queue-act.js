@@ -325,7 +325,10 @@ exports.handler = async (event) => {
     if (row.enrollment_id && (row.source === "cadence" || row.source === "signal")) {
       const er = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + encodeURIComponent(row.enrollment_id) + "&select=status&limit=1");
       const st = er.ok && Array.isArray(er.data) && er.data[0] ? er.data[0].status : null;
-      if (st !== "active") return okJSON({ error: er.ok ? "This person is no longer in outreach (" + (st || "not found") + ") — nothing was sent." : "Couldn't check this person's outreach status — nothing was sent." });
+      // replied, met, won or stopped: never. Finished the program (complete) is fine
+      // for a news note, which is exactly who it is for.
+      const blocked = !st || ["responded", "meeting", "client", "stopped", "paused"].indexOf(st) >= 0 || (st === "complete" && row.source === "cadence");
+      if (blocked) return okJSON({ error: er.ok ? "This person is no longer in outreach (" + (st || "not found") + ") — nothing was sent." : "Couldn't check this person's outreach status — nothing was sent." });
     }
     // claim the row as sent BEFORE sending: only one request can, so a double
     // click or a second tab never sends the email twice

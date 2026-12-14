@@ -56,16 +56,20 @@ function computeTasks(deals, absts, tasks, base) {
   // The renewal task's due date can float to "today", so it keys on its title
   // alone (the title already carries the expiration date).
   const seen = new Set();
+  // An OPEN reminder with the same title also counts, whatever its date: the broker
+  // may have rescheduled it, and that must not spawn a second copy.
+  const openTitle = new Set();
   (tasks || []).forEach((t) => {
     seen.add((t.deal_id || "") + "|" + (t.title || ""));
     seen.add((t.deal_id || "") + "|" + (t.title || "") + "|" + String(t.due_date || "").slice(0, 10));
+    if (!t.done) openTitle.add((t.deal_id || "") + "|" + (t.title || ""));
   });
 
   const toCreate = [];
   function plan(deal, title, dueDate, priority, titleOnly) {
     if (!deal || !deal.owner_id) return;
     const key = deal.id + "|" + title + (titleOnly ? "" : "|" + iso(dueDate));
-    if (seen.has(key)) return;
+    if (seen.has(key) || openTitle.has(deal.id + "|" + title)) return;
     seen.add(key);
     seen.add(deal.id + "|" + title);
     toCreate.push({ deal_id: deal.id, owner_id: deal.owner_id, title: title, due_date: iso(dueDate), priority: priority });

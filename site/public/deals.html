@@ -2660,12 +2660,12 @@ window.DF = (function(){
       var inserted=0, refreshed=0;
       if(rows.length){
         var keys=rows.map(function(r){ return r.dedup_key; });
-        var hits=await q(sb.from('market_spaces').select('id,dedup_key').eq('org_id',ReportImport.ORG_ID).in('dedup_key',keys));
-        var byKey={}; (hits||[]).forEach(function(h){ byKey[h.dedup_key]=h.id; });
+        var hits=await q(sb.from('market_spaces').select('id,dedup_key,status').eq('org_id',ReportImport.ORG_ID).in('dedup_key',keys));
+        var byKey={}; (hits||[]).forEach(function(h){ byKey[h.dedup_key]=h; });
         var seen={}, toInsert=[];
         for(var k=0;k<rows.length;k++){
           var r=rows[k];
-          if(byKey[r.dedup_key]){ await q(sb.from('market_spaces').update(ReportImport.spacePatch(r)).eq('id',byKey[r.dedup_key])); refreshed++; }
+          if(byKey[r.dedup_key]){ await q(sb.from('market_spaces').update(ReportImport.spacePatch(r, byKey[r.dedup_key])).eq('id',byKey[r.dedup_key].id)); refreshed++; }
           else if(!seen[r.dedup_key]){ seen[r.dedup_key]=1; toInsert.push(r); }   // in-report dupes collapse
         }
         if(toInsert.length){ await q(sb.from('market_spaces').insert(toInsert)); inserted=toInsert.length; }
@@ -2770,7 +2770,7 @@ window.DF = (function(){
   }
   // busy = uploading/filing (no job rows yet), reading, or the review sheet is open:
   // a new drop would replace _bf and file the earlier batch under the wrong building
-  function bfBusy(){ return !!(_bf&&(_bf.uploading||$('bf_confirm')||(_bf.jobs&&_bf.jobs.some(function(j){ return j.status==='queued'; })))); }
+  function bfBusy(){ return !!(_bf&&(_bf.uploading||($('bf_confirm')&&$('ov')&&$('ov').classList.contains('show'))||(_bf.jobs&&_bf.jobs.some(function(j){ return j.status==='queued'; })))); }
   function bfValidate(files){
     if(bfBusy()) return 'Still working on the previous batch of brochures — wait for it to finish (see the bottom of the page).';
     if(!files.length) return 'Pick at least one PDF.';
@@ -4684,9 +4684,6 @@ window.DF = (function(){
         escalations:($('la_esc').value||'').trim()||null, options:($('la_opts').value||'').trim()||null,
         key_dates:readKeyDates(), updated_at:new Date().toISOString()
       };
-      // a broker-saved abstract is no longer an empty AI placeholder: without this the
-      // next lease read would treat it as one and overwrite every typed field
-      if(a && a.data && a.data.__ai_placeholder){ var dd=Object.assign({}, a.data); delete dd.__ai_placeholder; row.data=dd; }
       var p = a ? sb.from('lease_abstracts').update(row).eq('id',a.id).select().single()
                 : sb.from('lease_abstracts').insert(row).select().single();
       q(p).then(function(){ closeSheet(); openDeal(dealId); })

@@ -693,9 +693,7 @@
     var arr=BUILDINGS.filter(function(b){
       if(!mktPass(b)) return false;
       if(useLive){
-        // industry mix counts only walked (verified) rosters — never the invented sample tenants
-        var bf=(fLive.industries&&!b.tenantsVerified)?Object.assign({},b,{byInd:null,tenants:[]}):b;
-        var r=MS.buildingPassesFilters(bf, spacesBy[b.id]||[], fLive);
+        var r=MS.buildingPassesFilters(b, spacesBy[b.id]||[], fLive);
         if(!r.pass){ if(r.lacked) mktLackCount++; return false; }
       }
       return true;
@@ -1994,7 +1992,7 @@
   function compsPreview(){
     var box=document.getElementById('cf_preview'); if(!box||!window.CompsMath) return;
     var o=compsFormToObj();
-    var m=CompsMath.computeMetrics({rsf:o.rsf,term_months:o.term_months,face_rate:o.face_rate,escalation:o.escalation,free_rent_months:o.free_rent_months,ti_allowance_psf:o.ti_allowance_psf,opex_psf:o.opex_psf,parking_ratio:o.parking.ratio,parking_rate:o.parking.rate,discount_rate:o.discount_rate});
+    var m=CompsMath.computeMetrics({rsf:o.rsf,term_months:o.term_months,face_rate:o.face_rate,escalation:o.escalation,free_rent_months:o.free_rent_months,ti_allowance_psf:o.ti_allowance_psf,opex_psf:o.opex_psf,expense_structure:o.expense_structure,parking_ratio:o.parking.ratio,parking_rate:o.parking.rate,discount_rate:o.discount_rate});
     box.innerHTML='<span class="cmp-pvk">Net effective</span><b>'+compsMoney(m.net_effective_rent_psf)+'</b>'+
       '<span class="cmp-pvk">Face</span><b>'+compsMoney(m.face_rate_psf)+'</b>'+
       '<span class="cmp-pvk">Total occ.</span><b>'+compsMoney(m.total_occupancy_cost_psf)+'</b>';
@@ -2066,7 +2064,7 @@
         try{ var rows=compsParseCSV(String(rd.result)); parsed=compsRowsToObjs(rows);
           var prev=document.getElementById('cmpImpPreview');
           if(!parsed.length){ prev.innerHTML='<div class="cmp-imp-err">No data rows found. Make sure row 1 is a header.</div>'; return; }
-          var sample=parsed.slice(0,5).map(function(o){ var m=CompsMath.computeMetrics({rsf:o.rsf,term_months:o.term_months,face_rate:o.face_rate,escalation:o.escalation,free_rent_months:o.free_rent_months,ti_allowance_psf:o.ti_allowance_psf,opex_psf:o.opex_psf,parking_ratio:o.parking.ratio,parking_rate:o.parking.rate,discount_rate:o.discount_rate});
+          var sample=parsed.slice(0,5).map(function(o){ var m=CompsMath.computeMetrics({rsf:o.rsf,term_months:o.term_months,face_rate:o.face_rate,escalation:o.escalation,free_rent_months:o.free_rent_months,ti_allowance_psf:o.ti_allowance_psf,opex_psf:o.opex_psf,expense_structure:o.expense_structure,parking_ratio:o.parking.ratio,parking_rate:o.parking.rate,discount_rate:o.discount_rate});
             return '<tr><td>'+cmEsc(o.building_name||o.tenant||'—')+'</td><td class="cmp-num">'+(o.rsf?Number(o.rsf).toLocaleString():'—')+'</td><td class="cmp-num">'+compsMoney(m.net_effective_rent_psf)+'</td></tr>'; }).join('');
           var incomplete=[]; parsed.forEach(function(o,i){ var miss=[]; if(!(o.rsf>0))miss.push('RSF'); if(!(o.term_months>0))miss.push('term'); if(o.face_rate==null)miss.push('face rate'); if(miss.length) incomplete.push('row '+(i+2)+' ('+miss.join(', ')+')'); });
           var incHtml=incomplete.length?'<div class="cmp-imp-err">'+incomplete.length+' row'+(incomplete.length===1?' is':'s are')+' missing RSF, term or face rate and will import without metrics: '+cmEsc(incomplete.slice(0,8).join('; '))+(incomplete.length>8?'; …':'')+'</div>':'';
