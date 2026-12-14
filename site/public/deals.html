@@ -812,7 +812,9 @@ window.DF = (function(){
     return Number(r.base_rent_psf) + (num(r.opex_psf)||0);
   }
 
-  // NET EFFECTIVE RENT — normalizes any structure (FSG / MG / NNN …) to one $/SF/yr.
+  // RENT IS MONTHLY. base_rent_psf and opex_psf on a round are $/SF per MONTH — the way
+  // rent is quoted and entered here. Nothing in this file divides or multiplies them by 12.
+  // NET EFFECTIVE RENT — normalizes any structure (FSG / MG / NNN …) to one $/SF/mo.
   // Method: gross-equiv start = base + opex. Base escalates annually by esc%, opex flat.
   // Free rent abates BASE only (opex still paid during abatement). TI = up-front per-SF
   // credit. Total spread over the term. Returns null if base or term is missing.
@@ -824,12 +826,12 @@ window.DF = (function(){
     var totalBase=0;
     for(var m=1;m<=T;m++){
       var yr=Math.floor((m-1)/12);                 // 0-based lease year
-      var monthly=(base/12)*Math.pow(1+e,yr);      // escalated monthly base, this year
+      var monthly=base*Math.pow(1+e,yr);           // escalated monthly base, this year
       if(m>free) totalBase+=monthly;               // free rent abates base for first `free` months
     }
     var years=T/12;
-    var costPerSF = totalBase + opex*years - ti;   // opex flat all months; TI credited once
-    return { netEff: costPerSF/years, costPerSF: costPerSF, grossStart: base+opex, years: years };
+    var costPerSF = totalBase + opex*T - ti;       // opex flat all months; TI credited once
+    return { netEff: costPerSF/T, costPerSF: costPerSF, grossStart: base+opex, years: years };   // netEff is $/SF/mo
   }
 
   async function q(promise){ var r=await promise; if(r.error){ throw r.error; } return r.data; }
@@ -2149,7 +2151,7 @@ window.DF = (function(){
       +   cell('Size', a.size_sf==null?'—':Number(a.size_sf).toLocaleString()+' SF')
       +   cell('Commencement', fmtDate(a.commencement_date))
       +   cell('Expiration', fmtDate(a.expiration_date))
-      +   cell('Base rent', a.base_rent_psf==null?'—':psf(a.base_rent_psf)+'/SF/yr')
+      +   cell('Base rent', a.base_rent_psf==null?'—':psf(a.base_rent_psf)+'/SF/mo')
       +   cell('Escalations', esc(a.escalations||'—'))
       +   cell('Security deposit', a.security_deposit==null?'—':'$'+Number(a.security_deposit).toLocaleString())
       + '</div>'
@@ -3660,8 +3662,8 @@ window.DF = (function(){
           + '<option value="landlord"'+(v.from_party==='landlord'?' selected':'')+'>Landlord response</option></select>')
       + fld('Rent structure','<select id="f_basis" onchange="DF.basisChange()">'+selOpts(RENT_BASES,basis)+'</select>')
       + '<div class="fld" id="f_otherwrap" style="display:'+(basis==='OTHER'?'flex':'none')+'"><label>Custom structure label</label><input id="f_otherlbl" value="'+esc(val(v.rent_basis_label))+'" placeholder="describe it"></div>'
-      + fld('Base rent','<input id="f_base" type="number" step="0.01" inputmode="decimal" value="'+val(v.base_rent_psf)+'" placeholder="0.00" oninput="DF.marketCheck()">','$/SF/yr')
-      + fld('Opex / NNN load','<input id="f_opex" type="number" step="0.01" inputmode="decimal" value="'+val(v.opex_psf)+'" placeholder="0.00" oninput="DF.marketCheck()">','$/SF/yr')
+      + fld('Base rent','<input id="f_base" type="number" step="0.01" inputmode="decimal" value="'+val(v.base_rent_psf)+'" placeholder="0.00" oninput="DF.marketCheck()">','$/SF/mo')
+      + fld('Opex / NNN load','<input id="f_opex" type="number" step="0.01" inputmode="decimal" value="'+val(v.opex_psf)+'" placeholder="0.00" oninput="DF.marketCheck()">','$/SF/mo')
       + fld('Size','<input id="f_size" type="number" step="1" inputmode="numeric" value="'+val(v.size_sf)+'" placeholder="0">','SF')
       + fld('Term','<input id="f_term" type="number" step="1" inputmode="numeric" value="'+val(v.term_months)+'" placeholder="0" oninput="DF.marketCheck()">','months')
       + fld('Annual escalation','<input id="f_esc" type="number" step="0.1" inputmode="decimal" value="'+val(v.annual_escalation_pct)+'" placeholder="0" oninput="DF.marketCheck()">','%')
@@ -3689,10 +3691,12 @@ window.DF = (function(){
   function _median(a){ if(!a.length) return null; var s=a.slice().sort(function(x,y){return x-y;}); var m=Math.floor(s.length/2); return s.length%2?s[m]:(s[m-1]+s[m])/2; }
   function marketCheckHtml(comps, round){
     var er=effectiveRent(round); var mine=er?er.netEff:null;
-    var pool=(comps||[]).filter(function(c){ return (c.product_type==='office'||!c.product_type) && c.net_effective_rent_psf!=null; }).map(function(c){ return Number(c.net_effective_rent_psf); });
+    var pool=(comps||[]).filter(function(c){ return (c.product_type==='office'||!c.product_type) && c.net_effective_rent_psf!=null; }).map(function(c){ return Number(c.net_effective_rent_psf)/12; });   // comps are stored per year; rounds are per month
     var wrap='padding:9px 11px;border-radius:9px;font:400 12px Hanken Grotesk';
+    // a rate above $15/SF/mo is almost certainly a yearly figure typed into a monthly field
+    var yrWarn=(round&&num(round.base_rent_psf)>15)?'<div style="'+wrap+';background:#fdf3e3;color:#8a5a00;margin-bottom:6px"><b>Is $'+Number(round.base_rent_psf).toFixed(2)+' a yearly rate?</b> Base rent here is per SF per <b>month</b>. A yearly $'+Number(round.base_rent_psf).toFixed(2)+' is $'+(Number(round.base_rent_psf)/12).toFixed(2)+' a month.</div>':'';
     if(!pool.length){
-      return '<div style="'+wrap+';background:var(--bg,#f2f5f8);color:var(--ink-faint)">'+(comps&&comps.length?'No office comps to benchmark against yet.':'Add closed deals under <b>Market › Comps</b> to benchmark each round against the market.')+'</div>';
+      return yrWarn+'<div style="'+wrap+';background:var(--bg,#f2f5f8);color:var(--ink-faint)">'+(comps&&comps.length?'No office comps to benchmark against yet.':'Add closed deals under <b>Market › Comps</b> to benchmark each round against the market.')+'</div>';
     }
     var lo=Math.min.apply(null,pool), hi=Math.max.apply(null,pool), med=_median(pool);
     var badge='';
@@ -3703,12 +3707,12 @@ window.DF = (function(){
       var txt=inRange?'within range':(mine<lo?Math.abs(pct)+'% below median':pct+'% above median');
       badge='<span style="margin-left:auto;font:700 10.5px Hanken Grotesk;color:#fff;background:'+col+';border-radius:5px;padding:2px 8px">'+txt+'</span>';
     }
-    var mineTxt=mine!=null?('$'+mine.toFixed(2)+'/SF NER'):'enter base + term →';
-    return '<div style="'+wrap+';background:#f6f8fa;border:1px solid var(--line,#e3e9ef)">'
+    var mineTxt=mine!=null?('$'+mine.toFixed(2)+'/SF/mo NER'):'enter base + term →';
+    return yrWarn+'<div style="'+wrap+';background:#f6f8fa;border:1px solid var(--line,#e3e9ef)">'
       + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px"><b style="font-size:11.5px;letter-spacing:.02em;color:var(--ink-soft,#40566b)">MARKET CHECK</b>'
       +   '<span style="font-size:10.5px;color:var(--ink-faint)">office comps · '+pool.length+'</span></div>'
       + '<div style="display:flex;align-items:center;gap:10px"><span style="color:var(--ink-faint)">This round</span><b style="font-size:13px">'+mineTxt+'</b>'+badge+'</div>'
-      + '<div style="display:flex;align-items:center;gap:10px;margin-top:3px"><span style="color:var(--ink-faint)">Comp NER</span><b>$'+lo.toFixed(2)+' – $'+hi.toFixed(2)+'</b><span style="color:var(--ink-faint);font-size:11px">median $'+med.toFixed(2)+'</span></div></div>';
+      + '<div style="display:flex;align-items:center;gap:10px;margin-top:3px"><span style="color:var(--ink-faint)">Comp NER</span><b>$'+lo.toFixed(2)+' – $'+hi.toFixed(2)+'</b><span style="color:var(--ink-faint);font-size:11px">median $'+med.toFixed(2)+' · $/SF/mo</span></div></div>';
   }
   function marketCheck(){
     var box=$('f_marketcheck'); if(!box) return;
@@ -4509,7 +4513,7 @@ window.DF = (function(){
       + fld('Size','<input id="la_size" type="number" step="1" inputmode="numeric" value="'+(v.size_sf==null?'':v.size_sf)+'">','SF')
       + fld('Commencement','<input id="la_comm" type="date" value="'+esc(v.commencement_date||'')+'">')
       + fld('Expiration','<input id="la_exp" type="date" value="'+esc(v.expiration_date||'')+'">')
-      + fld('Base rent','<input id="la_base" type="number" step="0.01" inputmode="decimal" value="'+(v.base_rent_psf==null?'':v.base_rent_psf)+'">','$/SF/yr')
+      + fld('Base rent','<input id="la_base" type="number" step="0.01" inputmode="decimal" value="'+(v.base_rent_psf==null?'':v.base_rent_psf)+'">','$/SF/mo')
       + fld('Security deposit','<input id="la_dep" type="number" step="0.01" inputmode="decimal" value="'+(v.security_deposit==null?'':v.security_deposit)+'">','$')
       + '</div>'
       + fld('Escalations','<input id="la_esc" value="'+esc(v.escalations||'')+'" placeholder="3% annually">')
@@ -4603,20 +4607,20 @@ window.DF = (function(){
       r('Rent structure',      function(x){ return basisLabel(x.rent_basis,x.rent_basis_label); }),
       r('Size (SF)',           function(x){ return x.size_sf==null?null:Number(x.size_sf); }),
       r('Term (months)',       function(x){ return x.term_months==null?null:Number(x.term_months); }),
-      r('Starting base ($/SF/yr)',    function(x){ return x.base_rent_psf==null?null:Number(x.base_rent_psf); }),
-      r('Opex / NNN load ($/SF/yr)',  function(x){ return x.opex_psf==null?null:Number(x.opex_psf); }),
-      ['Gross-equivalent start ($/SF/yr)'].concat(eff.map(function(e){ return e?Number(e.grossStart.toFixed(2)):null; })),
+      r('Starting base ($/SF/mo)',    function(x){ return x.base_rent_psf==null?null:Number(x.base_rent_psf); }),
+      r('Opex / NNN load ($/SF/mo)',  function(x){ return x.opex_psf==null?null:Number(x.opex_psf); }),
+      ['Gross-equivalent start ($/SF/mo)'].concat(eff.map(function(e){ return e?Number(e.grossStart.toFixed(2)):null; })),
       r('Annual escalation (%)',      function(x){ return x.annual_escalation_pct==null?null:Number(x.annual_escalation_pct); }),
       r('Free rent (months)',         function(x){ return x.free_rent_months==null?null:Number(x.free_rent_months); }),
       r('TI allowance ($/SF)',        function(x){ return x.ti_psf==null?null:Number(x.ti_psf); }),
-      ['Net effective rent ($/SF/yr)'].concat(eff.map(function(e){ return e?Number(e.netEff.toFixed(2)):null; })),
+      ['Net effective rent ($/SF/mo)'].concat(eff.map(function(e){ return e?Number(e.netEff.toFixed(2)):null; })),
       ['Total cost over term ($/SF)'].concat(eff.map(function(e){ return e?Number(e.costPerSF.toFixed(2)):null; })),
       ['Total cost over term ($)'].concat(eff.map(function(e,i){
         var sf=sel[i].size_sf==null?null:Number(sel[i].size_sf);
         return (e&&sf)?Math.round(e.costPerSF*sf):null;
       })),
       [],
-      ['Net effective rent normalizes each proposal to one $/SF/yr (gross-equivalent): base + opex, base escalated annually, free rent abating base only, TI credited up front, spread over the term. Prepared by Havill & Co.']
+      ['Net effective rent normalizes each proposal to one $/SF/mo (gross-equivalent): base + opex, base escalated annually, free rent abating base only, TI credited up front, spread over the term. Prepared by Havill & Co.']
     ];
     var ws=XLSX.utils.aoa_to_sheet(aoa);
     ws['!cols']=[{wch:30}].concat(c.cols.map(function(){ return {wch:24}; }));
@@ -4656,7 +4660,7 @@ window.DF = (function(){
     var neCells=sel.map(function(r,i){
       if(!eff[i]) return '<td class="num">—<div class="sub2">needs base + term</div></td>';
       return '<td'+(i===bestIdx?' class="best"':'')+'><span class="ne-val">'+psf(eff[i].netEff)+'</span>'
-        +(i===bestIdx?'<span class="bestbadge">Best</span>':'')+'<div class="sub2">$/SF/yr gross-equiv</div></td>';
+        +(i===bestIdx?'<span class="bestbadge">Best</span>':'')+'<div class="sub2">$/SF/mo gross-equiv</div></td>';
     }).join('');
     var neRow='<tr class="ne"><td class="rl">Net effective rent</td>'+neCells+'</tr>';
 
@@ -4686,7 +4690,7 @@ window.DF = (function(){
       + '<div class="cmpnote"><b>How net effective rent is figured:</b> gross-equivalent start = base + opex '
       +   '(opex = the pass-through paid on top of base — leave blank for full-service). Base rent escalates annually by the '
       +   'escalation %, opex is held flat. Free rent abates base rent only. The TI allowance is credited up front. The total is '
-      +   'spread over the term to one $/SF/yr — the number that compares full-service, modified-gross, and NNN deals fairly. '
+      +   'spread over the term to one $/SF/mo — the number that compares full-service, modified-gross, and NNN deals fairly. '
       +   'Lowest wins. Switch any column\'s round to compare at a given point in the negotiation.</div>';
   }
 
@@ -5151,8 +5155,8 @@ window.DF = (function(){
   function roundToEcon(r){
     var nnn=['NNN','NN','N','ABS'].indexOf(r.rent_basis)>=0;
     return { rsf:num(r.size_sf)||10000, termMonths:num(r.term_months)||60,
-      baseRentPSFmo:Math.round(((num(r.base_rent_psf)||0)/12)*100)/100,
-      opexBasePSFmo:Math.round(((num(r.opex_psf)||0)/12)*100)/100,
+      baseRentPSFmo:num(r.base_rent_psf)||0,     // already per month
+      opexBasePSFmo:num(r.opex_psf)||0,
       structure:nnn?'NNN':'FSG', rentEscalationPct:num(r.annual_escalation_pct)||3,
       freeRentMonths:num(r.free_rent_months)||0, tiPSF:num(r.ti_psf)||0 };
   }
@@ -5188,7 +5192,7 @@ window.DF = (function(){
     // refresh / create a "stay" option from the lease abstract
     if(abstract){
       var termY=5; if(abstract.commencement_date&&abstract.expiration_date){ var c=new Date(abstract.commencement_date),e=new Date(abstract.expiration_date); var yy=Math.round((e-c)/(365.25*86400000)); if(yy>0) termY=yy; }
-      var aecon={ rsf:num(abstract.size_sf)||10000, baseRentPSFmo:Math.round(((num(abstract.base_rent_psf)||0)/12)*100)/100, termMonths:termY*12 };
+      var aecon={ rsf:num(abstract.size_sf)||10000, baseRentPSFmo:num(abstract.base_rent_psf)||0, termMonths:termY*12 };
       if(abstractOpt) Object.assign(abstractOpt, aecon);
       else model.options.unshift(Object.assign(optSeed('Renew in place','stay','FSG'), aecon, {fromAbstract:true}));
     }
@@ -5327,7 +5331,7 @@ window.DF = (function(){
     if(abst){
       var termY=5;
       if(abst.commencement_date&&abst.expiration_date){ var c=new Date(abst.commencement_date), e=new Date(abst.expiration_date); var yr=Math.round((e-c)/(365.25*86400000)); if(yr>0) termY=yr; }
-      opts.push(Object.assign(optSeed('Renew in place','stay','FSG'), { rsf:num(abst.size_sf)||10000, baseRentPSFmo:Math.round(((num(abst.base_rent_psf)||0)/12)*100)/100, termMonths:termY*12 }));
+      opts.push(Object.assign(optSeed('Renew in place','stay','FSG'), { rsf:num(abst.size_sf)||10000, baseRentPSFmo:num(abst.base_rent_psf)||0, termMonths:termY*12 }));
     }
     var best={}; rounds.forEach(function(r){ var b=best[r.proposal_id]; if(!b||r.round_no>b.round_no) best[r.proposal_id]=r; });
     proposals.forEach(function(pr){
@@ -5336,7 +5340,7 @@ window.DF = (function(){
       var nnn=['NNN','NN','N','ABS'].indexOf(r.rent_basis)>=0;
       opts.push(Object.assign(optSeed(name,'go',nnn?'NNN':'FSG'), {
         rsf:num(r.size_sf)||10000, termMonths:num(r.term_months)||60,
-        baseRentPSFmo:Math.round(((num(r.base_rent_psf)||0)/12)*100)/100, opexBasePSFmo:Math.round(((num(r.opex_psf)||0)/12)*100)/100,
+        baseRentPSFmo:num(r.base_rent_psf)||0, opexBasePSFmo:num(r.opex_psf)||0,
         rentEscalationPct:num(r.annual_escalation_pct)||3, freeRentMonths:num(r.free_rent_months)||0, tiPSF:num(r.ti_psf)||0
       }));
     });

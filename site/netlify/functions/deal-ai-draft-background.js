@@ -159,7 +159,7 @@ exports.handler = async (event) => {
     "back empty (null for economics numbers, an empty string \"\" for details), which renders as an intentionally blank " +
     "space in the document for the broker to complete. Rules: " +
     "term_months is the lease term in months (broker may say years — 5 years = 60). " +
-    "base_rent_psf is the dollars per square foot figure exactly as stated — do NOT convert between monthly and annual. " +
+    "base_rent_psf and opex_psf are dollars per square foot per MONTH. If the source states a yearly rate (\"per year\", \"/yr\", \"annually\", or an office rate above about $15/SF with no period given), divide it by 12; if it gives only a total monthly rent, divide that by the square footage. " +
     "annual_escalation_pct is the yearly increase percent as a bare number (\"3% bumps\" = 3). " +
     "rent_basis must be one of: " + RENT_BASES.join(", ") + " (FSG for full service gross) or null. " +
     "details values are strings exactly as the broker gave them, or \"\" if the broker did not state them — never guess. " +

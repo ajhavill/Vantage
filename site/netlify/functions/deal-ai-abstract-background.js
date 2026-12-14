@@ -62,7 +62,7 @@ async function abstractWithClaude(pdfB64, filename) {
     "You are an expert commercial real estate tenant-rep attorney's analyst at Havill & Co. reviewing an EXECUTED " +
     "office lease on behalf of the TENANT. Do two things. (1) Abstract the key business terms exactly as written — never " +
     "infer a figure that isn't stated; use null for anything not found. Dates as ISO yyyy-mm-dd. size_sf and base_rent_psf " +
-    "numeric ($/SF/yr). Put renewal/expansion/termination options and ROFO/ROFR into `options` as concise text. Pull every " +
+    "numeric; base_rent_psf is the starting base rent in dollars per square foot per MONTH. If the source states a yearly rate (\"per year\", \"/yr\", \"annually\", or an office rate above about $15/SF with no period given), divide it by 12; if it gives only a total monthly rent, divide that by the square footage. Put renewal/expansion/termination options and ROFO/ROFR into `options` as concise text. Pull every " +
     "date-driven obligation (renewal-notice deadline, option-exercise windows, expiration, early-termination notice, etc.) " +
     "into `key_dates` with a clear label. (2) Produce a TENANT-SIDE `risk_review`: flag clauses a tenant's broker should " +
     "double-check — landlord relocation rights, broad operating-expense pass-throughs or missing exclusions/caps, " +

@@ -197,19 +197,19 @@
         r('Rent structure',      function(x){ return basisLabel(x.rent_basis,x.rent_basis_label); }),
         r('Size (SF)',           function(x){ return x.size_sf==null?null:Number(x.size_sf); }),
         r('Term (months)',       function(x){ return x.term_months==null?null:Number(x.term_months); }),
-        r('Starting rate ($/SF/yr)',    function(x){ return x.base_rent_psf==null?null:Number(x.base_rent_psf); }),
-        r('Opex / NNN load ($/SF/yr)',  function(x){ return x.opex_psf==null?null:Number(x.opex_psf); }),
+        r('Starting rate ($/SF/mo)',    function(x){ return x.base_rent_psf==null?null:Number(x.base_rent_psf); }),
+        r('Opex / NNN load ($/SF/mo)',  function(x){ return x.opex_psf==null?null:Number(x.opex_psf); }),
         r('Annual escalation (%)',      function(x){ return x.annual_escalation_pct==null?null:Number(x.annual_escalation_pct); }),
         r('Free rent (months)',         function(x){ return x.free_rent_months==null?null:Number(x.free_rent_months); }),
         r('TI allowance ($/SF)',        function(x){ return x.ti_psf==null?null:Number(x.ti_psf); }),
-        ['Net effective rent ($/SF/yr)'].concat(eff.map(function(e){ return e?Number(e.netEff.toFixed(2)):null; })),
+        ['Net effective rent ($/SF/mo)'].concat(eff.map(function(e){ return e?Number(e.netEff.toFixed(2)):null; })),
         ['Total cost over term ($/SF)'].concat(eff.map(function(e){ return e?Number(e.costPerSF.toFixed(2)):null; })),
         ['Total cost over term ($)'].concat(eff.map(function(e,i){
           var sf=sel[i].size_sf==null?null:Number(sel[i].size_sf);
           return (e&&sf)?Math.round(e.costPerSF*sf):null;
         })),
         [],
-        ['Net effective rent normalizes each proposal to one $/SF/yr (gross-equivalent), accounting for rent structure, escalations, free rent, and TI allowance over the term. Prepared for you']
+        ['Net effective rent normalizes each proposal to one $/SF/mo (gross-equivalent), accounting for rent structure, escalations, free rent, and TI allowance over the term. Prepared for you']
       ];
       var ws=XLSX.utils.aoa_to_sheet(aoa);
       ws['!cols']=[{wch:28}].concat(cols.map(function(){ return {wch:22}; }));
@@ -232,9 +232,10 @@
     if(base==null||!T||T<=0) return null;
     var opex=num(r.opex_psf)||0, e=(num(r.annual_escalation_pct)||0)/100, free=num(r.free_rent_months)||0, ti=num(r.ti_psf)||0;
     var totalBase=0;
-    for(var m=1;m<=T;m++){ var yr=Math.floor((m-1)/12); var monthly=(base/12)*Math.pow(1+e,yr); if(m>free) totalBase+=monthly; }
-    var years=T/12, costPerSF=totalBase+opex*years-ti;
-    return { netEff:costPerSF/years, costPerSF:costPerSF, grossStart:base+opex, years:years };
+    for(var m=1;m<=T;m++){ var yr=Math.floor((m-1)/12); var monthly=base*Math.pow(1+e,yr); if(m>free) totalBase+=monthly; }
+    // rent is $/SF per MONTH throughout (same rule as deals.html)
+    var years=T/12, costPerSF=totalBase+opex*T-ti;
+    return { netEff:costPerSF/T, costPerSF:costPerSF, grossStart:base+opex, years:years };
   }
 
   function unlock(){
@@ -288,7 +289,7 @@
         + lc('Size', la.size_sf==null?'—':Number(la.size_sf).toLocaleString()+' SF')
         + lc('Commencement', fmtD(la.commencement_date))
         + lc('Expiration', fmtD(la.expiration_date))
-        + lc('Base rent', la.base_rent_psf==null?'—':psf(la.base_rent_psf)+'/SF/yr')
+        + lc('Base rent', la.base_rent_psf==null?'—':psf(la.base_rent_psf)+'/SF/mo')
         + lc('Escalations', esc(la.escalations||'—'))
         + lc('Security deposit', la.security_deposit==null?'—':'$'+Number(la.security_deposit).toLocaleString())
         + '</div>'
@@ -324,7 +325,7 @@
             var eff=col?effectiveRent(col.round):null;
             return '<div class="bcard2"><div class="nm">'+esc(p.name||'Building')+'</div>'
               +(p.address?'<div class="ad">'+esc(p.address)+'</div>':'')
-              +(eff?'<div class="ne">Net effective<b>'+psf(eff.netEff)+' <span style="font:500 11px Hanken Grotesk;color:var(--ink-faint)">/SF/yr</span></b></div>':'')
+              +(eff?'<div class="ne">Net effective<b>'+psf(eff.netEff)+' <span style="font:500 11px Hanken Grotesk;color:var(--ink-faint)">/SF/mo</span></b></div>':'')
               +'</div>';
           }).join('')
         +'</div></div>';
@@ -347,7 +348,7 @@
       html+='<div class="cv-empty">Your broker hasn’t shared any buildings or proposals yet. Check back soon.</div>';
     }
 
-    html+='<div class="cv-disc">Net effective rent normalizes each proposal to one $/SF/yr (gross-equivalent), accounting for the rent structure, escalations, free rent, and tenant-improvement allowance, spread over the lease term — so different deal structures can be compared fairly. Figures are estimates for comparison and are subject to the final executed lease. Prepared for you</div>';
+    html+='<div class="cv-disc">Net effective rent normalizes each proposal to one $/SF/mo (gross-equivalent), accounting for the rent structure, escalations, free rent, and tenant-improvement allowance, spread over the lease term — so different deal structures can be compared fairly. Figures are estimates for comparison and are subject to the final executed lease. Prepared for you</div>';
     $('cvView').innerHTML=html;
   }
 
@@ -367,7 +368,7 @@
     var neCells=sel.map(function(r,i){
       if(!eff[i]) return '<td class="num">—</td>';
       return '<td'+(i===bestIdx?' class="best"':'')+'><span class="ne-val">'+psf(eff[i].netEff)+'</span>'
-        +(i===bestIdx?'<span class="bestbadge">Best value</span>':'')+'<div class="sub2">$/SF/yr</div></td>';
+        +(i===bestIdx?'<span class="bestbadge">Best value</span>':'')+'<div class="sub2">$/SF/mo</div></td>';
     }).join('');
 
     var body=''
