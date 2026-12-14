@@ -35,8 +35,26 @@ let steps = bd.stepsFrom([
 eq(steps.map((s) => s.label), ["Brochure", "Ring them", "Ask"], "rows sort by day_offset, not row order");
 eq(steps.map((s) => s.pos), [1, 2, 3], "positions renumber after sorting");
 eq(steps[2].subject, "Coffee?", "subject carried through");
-eq(bd.stepsFrom([]).length, 8, "no rows falls back to the default program");
-eq(bd.stepsFrom(null).length, 8, "null rows falls back to the default program");
+// no rows = no program: nothing is drafted (the default program's "body" is just
+// its label, which must never be mailed to a prospect)
+eq(bd.stepsFrom([]).length, 0, "no rows means no program, not the default one");
+eq(bd.stepsFrom(null).length, 0, "null rows means no program");
+eq(bd.planProspectTouches([{ id: "e0", status: "active", step: 0, next_touch_date: "2026-07-01", contact: { work_email: "a@x.com" } }], [], new Date("2026-07-24T00:00:00Z")),
+  { rows: [], skipped: [{ id: "e0", why: "the program has no steps" }], complete: [] }, "an empty program drafts nothing and closes nobody out");
+eq(bd.planTouches([{ id: "h0", properties: { email: "a@x.com", next_touch_date: "2026-07-01" } }], [], new Date("2026-07-24T00:00:00Z")).rows.length, 0, "an empty program drafts nothing from HubSpot either");
+// a blank email step ("+ Add step" left as is) is not a step yet
+steps = bd.stepsFrom([
+  { step: 1, day_offset: 1, touch_type: "mail", label: "Letter", body: "" },
+  { step: 2, day_offset: 8, touch_type: "email", label: "New step", body: "" },
+  { step: 3, day_offset: 9, touch_type: "email", label: "Blank-ish", body: "   " },
+  { step: 4, day_offset: 15, touch_type: "email", label: "Real", subject: "Hi", body: "hello" }
+]);
+eq(steps.map((s) => s.label), ["Letter", "Real"], "email steps with no body are left out; calls and letters keep their label as instructions");
+eq(bd.stepsFrom([{ step: 1, day_offset: 1, touch_type: "mail", label: "Brochure", body: "x", asset: { file_path: "org/brochure.pdf" } }])[0].attachment_path,
+  "org/brochure.pdf", "collateral picked in the builder (asset_id) rides onto the step");
+ok(bd.isPlaceholderEmail({ body: "", step_label: "Step 1/2 — Hi" }), "an empty email body is a placeholder");
+ok(bd.isPlaceholderEmail({ body: "Email #1 — submarket snapshot", step_label: "Step 3/8 — Email #1 — submarket snapshot" }), "a body that is just the step's label is a placeholder");
+ok(!bd.isPlaceholderEmail({ body: "Hi Pat, ...", step_label: "Step 3/8 — Email #1" }), "a written email is not a placeholder");
 
 // rows missing day_offset (legacy) sort after dated rows, by step
 steps = bd.stepsFrom([
@@ -138,7 +156,7 @@ eq(r.rows[0].step_label, "Step 1/1 — Opener", "single-step program labels 1/1"
 
 /* ---------- advance ---------- */
 let a = bd.advance(1, DEF, TODAY);
-eq(a.next_touch_date, "2026-08-01", "default: after step 1 (D1), next touch in 8 days (D9)");
+eq(a.next_touch_date, "2026-08-03", "default: after step 1 (D1), next touch in 8 days (D9) — a Saturday, so Monday");
 eq(a.next_touch_type, "Call", "default step 2 is a Call");
 ok(!a.done, "not done after step 1");
 a = bd.advance(7, DEF, TODAY);
@@ -159,7 +177,7 @@ a = bd.advance(1, custom, TODAY);
 eq(a.next_touch_date, "2026-07-27", "custom 3-day gap respected");
 eq(a.next_touch_type, "Email", "custom next type respected");
 a = bd.advance(2, custom, TODAY);
-eq(a.next_touch_date, "2026-08-23", "custom 30-day gap respected");
+eq(a.next_touch_date, "2026-08-24", "custom 30-day gap respected (Sunday rolls to Monday)");
 a = bd.advance(3, custom, TODAY);
 ok(a.done, "custom program finishes at its own last step");
 
@@ -169,11 +187,12 @@ let sameDay = bd.stepsFrom([
   { step: 2, day_offset: 5, touch_type: "call", label: "B", body: "b" }
 ]);
 a = bd.advance(1, sameDay, TODAY);
-eq(a.next_touch_date, "2026-07-25", "same-day steps still advance at least one day");
+eq(a.next_touch_date, "2026-07-27", "same-day steps still advance at least one day (Saturday rolls to Monday)");
+eq(bd.advance(1, sameDay, new Date("2026-07-22T00:00:00Z")).next_touch_date, "2026-07-23", "a weekday next touch is left alone");
 
 // steps arg omitted entirely -> default program (back-compat safety)
 a = bd.advance(1, null, TODAY);
-eq(a.next_touch_date, "2026-08-01", "null steps falls back to the default program");
+eq(a.next_touch_date, "2026-08-03", "null steps falls back to the default program");
 
 /* ---------- prospect roster (prospect_enrollments -> queue rows) ---------- */
 const P_STEPS = bd.stepsFrom([
@@ -194,7 +213,7 @@ let pp = bd.planProspectTouches([enr()], P_STEPS, TODAY);
 ok(pp.rows.length === 1 && pp.rows[0].touch_type === "mail", "a new enrollment drafts step 1");
 eq(pp.rows[0].body, "Letter to Pat at Acme Staffing Group, 100 Main St Suite 400", "prospect merge fields fill from contact, company and building");
 ok(pp.rows[0].enrollment_id === "e1" && pp.rows[0].prospect_contact_id === "c1" && pp.rows[0].hs_contact_id === null, "row points at the enrollment, not HubSpot");
-eq(pp.rows[0].dedup_key, "p:c1|1|2026-07-24", "prospect dedup key is namespaced away from HubSpot ids");
+eq(pp.rows[0].dedup_key, "p:c1|1|2026-07-24|d1.0", "prospect dedup key is namespaced away from HubSpot ids and carries the step's day");
 eq(pp.rows[0].step_label, "Step 1/3 — Letter", "step label counts against the program length");
 
 pp = bd.planProspectTouches([enr({ next_touch_date: "2026-07-25" })], P_STEPS, TODAY);
@@ -224,6 +243,41 @@ ok(pp.rows[0].touch_type === "email", "do-not-mail with no phone starts at the e
 
 eq(bd.stepBlocked({ type: "email" }, {}), "no email on file", "stepBlocked names the reason");
 eq(bd.stepBlocked({ type: "mail" }, {}), null, "mail needs nothing beyond not being opted out");
+
+/* ---------- builder edits while people are mid-sequence ---------- */
+// The last completed touch's calendar tag, not its position, says where they stand.
+const before = bd.stepsFrom([
+  { step: 1, day_offset: 1, touch_type: "mail", label: "Letter", body: "l" },
+  { step: 2, day_offset: 9, touch_type: "call", label: "Call", body: "c" },
+  { step: 3, day_offset: 15, touch_type: "email", label: "Email 1", subject: "s", body: "e1" },
+  { step: 4, day_offset: 28, touch_type: "email", label: "Email 2", subject: "s", body: "e2" }
+]);
+pp = bd.planProspectTouches([enr({ step: 2, next_touch_date: "2026-07-01" })], before, TODAY);
+const k2 = pp.rows[0].dedup_key;   // Email 1 drafted at position 3
+eq(k2.split("|").pop(), "d15.0", "a drafted touch is tagged with its day");
+const added = bd.stepsFrom([
+  { step: 1, day_offset: 1, touch_type: "mail", label: "Letter", body: "l" },
+  { step: 9, day_offset: 5, touch_type: "email", label: "New early email", subject: "s", body: "n" },
+  { step: 2, day_offset: 9, touch_type: "call", label: "Call", body: "c" },
+  { step: 3, day_offset: 15, touch_type: "email", label: "Email 1", subject: "s", body: "e1" },
+  { step: 4, day_offset: 28, touch_type: "email", label: "Email 2", subject: "s", body: "e2" }
+]);
+eq(bd.doneFromKey(k2, added), 4, "after a step is added earlier, Email 1 still counts as done (4 of the new 5)");
+pp = bd.planProspectTouches([enr({ step: 3, last_key: k2, next_touch_date: "2026-07-01" })], added, TODAY);
+eq(pp.rows[0].step_label, "Step 5/5 — Email 2", "…so the next touch is Email 2, not Email 1 again");
+const removed = bd.stepsFrom([
+  { step: 1, day_offset: 1, touch_type: "mail", label: "Letter", body: "l" },
+  { step: 3, day_offset: 15, touch_type: "email", label: "Email 1", subject: "s", body: "e1" },
+  { step: 4, day_offset: 28, touch_type: "email", label: "Email 2", subject: "s", body: "e2" }
+]);
+eq(bd.doneFromKey("p:c1|2|2026-07-10|d9.0", removed), 1, "after the call they finished is removed, only the letter is behind them");
+pp = bd.planProspectTouches([enr({ step: 2, last_key: "p:c1|2|2026-07-10|d9.0", next_touch_date: "2026-07-01" })], removed, TODAY);
+eq(pp.rows[0].step_label, "Step 2/3 — Email 1", "…so Email 1 is not skipped");
+eq(bd.doneFromKey("p:c1|1|2026-07-24", removed), null, "an untagged (older) key falls back to the stored position");
+eq(bd.doneFromKey("x|d15.1", bd.stepsFrom([
+  { step: 1, day_offset: 15, touch_type: "email", label: "A", subject: "s", body: "a" },
+  { step: 2, day_offset: 15, touch_type: "call", label: "B", body: "b" },
+  { step: 3, day_offset: 20, touch_type: "call", label: "C", body: "c" }])), 2, "same-day steps are told apart by their order that day");
 
 /* ---------- picking who to enroll ---------- */
 eq(bd.pickContact([]), null, "no contacts -> nobody to enroll");

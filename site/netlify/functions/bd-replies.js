@@ -17,6 +17,7 @@ const sb = require("./_sb");
 const warm = require("./_warm");
 
 const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
+const FINISHED_WATCH_DAYS = 30;
 function configured() { return !!(process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN); }
 
 async function accessToken() {
@@ -49,11 +50,17 @@ exports.handler = async (event) => {
     return okJSON({ ok: false, error: "Gmail isn't connected yet (GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN)." });
   }
 
-  // Everyone still in outreach who has an email address.
-  const er = await sb.rest("prospect_enrollments?org_id=eq." + org + "&status=eq.active&select=" + encodeURIComponent(warm.ENR_SELECT) + "&limit=2000");
+  // Everyone still in outreach who has an email address, plus people whose
+  // program finished in the last 30 days: a reply to the last email often
+  // comes after it.
+  const er = await sb.rest("prospect_enrollments?org_id=eq." + org + "&status=in.(active,complete)&select=" + encodeURIComponent(warm.ENR_SELECT + ",completed_at") + "&limit=5000");
   if (!er.ok) { await warm.logRun(org, "bd-replies", false, "roster read failed (" + er.status + ")", null); return okJSON({ ok: false, error: "Couldn't read the outreach roster." }); }
+  const since = Date.now() - FINISHED_WATCH_DAYS * 86400000;
   const byEmail = {};
-  (er.data || []).forEach((e) => { const a = e.contact && e.contact.work_email; if (a) byEmail[String(a).trim().toLowerCase()] = e; });
+  (er.data || []).forEach((e) => {
+    if (e.status === "complete" && !(e.completed_at && Date.parse(e.completed_at) >= since)) return;
+    const a = e.contact && e.contact.work_email; if (a) byEmail[String(a).trim().toLowerCase()] = e;
+  });
   const emails = Object.keys(byEmail);
 
   let replies = 0, checked = 0;
@@ -75,9 +82,11 @@ exports.handler = async (event) => {
         if (msg.internalDate && enr.enrolled_at && Number(msg.internalDate) < Date.parse(enr.enrolled_at)) continue;
         delete byEmail[addrOf(h.from)]; // one reply is enough
         const snippet = String(msg.snippet || "").replace(/\s+/g, " ").slice(0, 200);
+        // a do-not-contact company's reply is recorded, but no call is put on Today
+        const dnc = !!(enr.company && enr.company.status === "do_not_contact");
         const out = await warm.markWarm(org, enr, {
           reason: "Replied to your email", detail: "Subject: " + (h.subject || "") + "\nThey wrote: " + snippet,
-          pause: true, source: "manual", key: "reply",
+          pause: true, source: "manual", key: "reply", call: !dnc,
           touch: { type: "email", direction: "inbound", outcome: "replied", notes: snippet }
         });
         if (out.ok) replies++;

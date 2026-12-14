@@ -43,8 +43,10 @@ async function hubspotFunnel() {
 // enabled=false means the outreach table isn't in this database yet.
 const ENROLL_LABELS = [["active", "In outreach"], ["responded", "Responded"], ["meeting", "Meeting set"],
   ["client", "Client"], ["paused", "Paused"], ["complete", "Finished, no reply"], ["stopped", "Stopped"]];
-async function prospectProgram(orgId) {
-  const r = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&select=status,next_touch_date,warm&limit=10000");
+// dueNow counts people due a touch that isn't drafted yet: someone whose touch
+// is already waiting on Today is counted there, not twice.
+async function prospectProgram(orgId, drafted) {
+  const r = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&select=id,status,next_touch_date,warm&limit=10000");
   if (!r.ok) return { enabled: false, total: 0, dueNow: 0, warm: 0, options: [] };
   const rows = r.data || [];
   const today = new Date().toISOString().slice(0, 10);
@@ -53,7 +55,7 @@ async function prospectProgram(orgId) {
   return {
     enabled: true,
     total: rows.length,
-    dueNow: rows.filter((e) => e.status === "active" && e.next_touch_date && e.next_touch_date <= today).length,
+    dueNow: rows.filter((e) => e.status === "active" && e.next_touch_date && String(e.next_touch_date).slice(0, 10) <= today && !drafted[e.id]).length,
     warm: rows.filter((e) => e.warm).length,
     options: ENROLL_LABELS.map(([value, label]) => ({ value: value, label: label, count: by[value] || 0 }))
   };
@@ -80,11 +82,20 @@ exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  const user = await sb.userFromToken(body.token);
+  // brokerFromToken refuses client logins and deactivated brokers
+  const user = await sb.brokerFromToken(body.token);
   if (!user) return { statusCode: 401, body: "unauthorized" };
-  const pr = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
-  const orgId = pr.data && pr.data[0] && pr.data[0].org_id;
-  if (!orgId) return { statusCode: 403, body: "no org" };
+  const orgId = user.org_id;
+
+  // Everything waiting on Today, lightly: the list below is capped at 100 rows,
+  // but the counts must cover all of it.
+  const openR = await sb.rest("bd_queue?org_id=eq." + orgId + "&status=in.(pending,failed)&select=enrollment_id,source,due_date&limit=20000");
+  const open = openR.data || [];
+  const drafted = {}, byDue = {};
+  open.forEach((x) => {
+    if (x.enrollment_id && x.source === "cadence") drafted[x.enrollment_id] = true;
+    const k = String(x.due_date || "").slice(0, 10); byDue[k] = (byDue[k] || 0) + 1;
+  });
 
   const [queueR, actR, runs, funnel, spacesFresh, companiesFresh, prospects] = await Promise.all([
     sb.rest("bd_queue?org_id=eq." + orgId + "&status=in.(pending,failed)&select=*&order=due_date.asc,created_at.asc&limit=100"),
@@ -93,11 +104,13 @@ exports.handler = async (event) => {
     hubspotFunnel().catch(() => ({ connected: hub.configured(), options: [], error: "funnel failed" })),
     probe("market_spaces?select=created_at&order=created_at.desc&limit=1", "created_at"),
     probe("tenant_companies?select=updated_at&order=updated_at.desc&limit=1", "updated_at"),
-    prospectProgram(orgId).catch(() => ({ enabled: false, total: 0, dueNow: 0, warm: 0, options: [] }))
+    prospectProgram(orgId, drafted).catch(() => ({ enabled: false, total: 0, dueNow: 0, warm: 0, options: [] }))
   ]);
 
   return okJSON({
     queue: queueR.data || [],
+    queue_total: openR.ok ? open.length : (queueR.data || []).length,
+    queue_by_due: openR.ok ? byDue : null,
     activity: actR.data || [],
     runs: runs,
     funnel: funnel,
