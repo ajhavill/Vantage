@@ -46,7 +46,6 @@ exports.handler = async (event) => {
   const org = await warm.orgId();
   if (!org) return okJSON({ ok: false, error: "No org found." });
   if (!configured()) {
-    await warm.logRun(org, "bd-replies", false, "Gmail isn't connected — reply detection idle", null);
     return okJSON({ ok: false, error: "Gmail isn't connected yet (GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN)." });
   }
 
@@ -72,6 +71,8 @@ exports.handler = async (event) => {
         if (/^(automatic reply|auto[- ]?reply|out of (the )?office|undeliverable|delivery status)/i.test(h.subject || "")) continue;
         const enr = byEmail[addrOf(h.from)];
         if (!enr) continue;
+        // mail from before they were put in outreach is not a reply to it
+        if (msg.internalDate && enr.enrolled_at && Number(msg.internalDate) < Date.parse(enr.enrolled_at)) continue;
         delete byEmail[addrOf(h.from)]; // one reply is enough
         const snippet = String(msg.snippet || "").replace(/\s+/g, " ").slice(0, 200);
         const out = await warm.markWarm(org, enr, {

@@ -76,8 +76,25 @@ async function advanceProspect(row, steps) {
   return { advanced: r.ok, done: adv.done, why: r.ok ? null : "enrollment update " + r.status };
 }
 
-// Advance whichever roster the row came from.
-function advanceRow(row, steps) {
+// Advance whichever roster the row came from. A touch that isn't a program
+// step (a warm call, a meeting follow-up, a note on the news) has nothing to
+// advance, and that is not an error.
+async function advanceRow(row, steps) {
+  if (!row.step || row.source !== "cadence") {
+    // still part of the prospect's history, so the meeting brief shows it
+    if (row.enrollment_id) {
+      try {
+        const er = await sb.rest("prospect_enrollments?id=eq." + row.enrollment_id + "&select=company_id,tenancy_id,contact_id&limit=1");
+        const enr = er.data && er.data[0];
+        if (enr) await sb.rest("prospect_touches", {
+          method: "POST", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+          body: JSON.stringify({ org_id: row.org_id, company_id: enr.company_id, tenancy_id: enr.tenancy_id, contact_id: enr.contact_id,
+            touch_type: row.touch_type, direction: "outbound", outcome: row.step_label || null, bd_queue_id: row.id })
+        });
+      } catch (e) { /* best-effort */ }
+    }
+    return { advanced: true, done: false };
+  }
   return row.enrollment_id ? advanceProspect(row, steps) : advanceHubSpot(row, steps);
 }
 
@@ -135,11 +152,13 @@ exports.handler = async (event) => {
 
   const action = String(body.action || "");
 
+  // Approve-all covers program emails only. One-off drafts (a note on the news,
+  // a meeting follow-up) carry placeholders and must be read before they go.
   // Approve-all: send every pending EMAIL in the org's queue (calls and mail
   // stay individual — they're physical actions). Batches of 15 per invocation
   // to stay inside the function time budget; the UI re-calls while remaining>0.
   if (action === "send_all") {
-    const allR = await sb.rest("bd_queue?org_id=eq." + orgId + "&status=eq.pending&touch_type=eq.email&select=*&order=due_date.asc&limit=100");
+    const allR = await sb.rest("bd_queue?org_id=eq." + orgId + "&status=eq.pending&touch_type=eq.email&source=eq.cadence&select=*&order=due_date.asc&limit=100");
     const all = allR.data || [];
     const batch = all.slice(0, 15);
     const steps = batch.length ? await loadSteps(orgId) : null;
@@ -147,8 +166,10 @@ exports.handler = async (event) => {
     for (const r of batch) {
       const s = await sendEmail(r);
       if (!s.sent) { await patchQueue(r.id, { status: "failed", error: s.error }); failed.push({ id: r.id, contact: r.contact_name, error: s.error }); continue; }
+      // record the send first: if the run is cut off here, the email must not go twice
+      await patchQueue(r.id, { status: "sent", sent_at: new Date().toISOString(), error: null });
       const adv = await advanceRow(r, steps);
-      await patchQueue(r.id, { status: "sent", sent_at: new Date().toISOString(), error: adv.advanced ? null : (adv.why || null) });
+      if (!adv.advanced) await patchQueue(r.id, { error: adv.why || "couldn't move to the next step" });
       sent++;
     }
     return okJSON({ ok: true, sent: sent, failed: failed, remaining: Math.max(0, all.length - batch.length) });
@@ -182,6 +203,19 @@ exports.handler = async (event) => {
   }
 
   if (action === "skip") {
+    // Skipping a prospect's program step means "don't do this one": move them
+    // on to the next step. Leaving the step owed would strand them, because the
+    // engine never re-drafts a touch it has already drafted for that date.
+    if (row.enrollment_id && row.source === "cadence" && row.step && (row.status === "pending" || row.status === "failed")) {
+      const steps = await loadSteps(orgId);
+      const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+      const adv = bd.advance(row.step, steps, today);
+      await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + row.enrollment_id + "&status=eq.active", {
+        method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+        body: JSON.stringify(adv.done ? { step: adv.step, status: "complete", completed_at: new Date().toISOString(), next_touch_date: null }
+          : { step: adv.step, next_touch_date: adv.next_touch_date })
+      });
+    }
     const r = await patchQueue(row.id, { status: "skipped" });
     return okJSON({ ok: r.ok, row: r.data && r.data[0] });
   }
@@ -194,8 +228,9 @@ exports.handler = async (event) => {
       await patchQueue(row.id, { status: "failed", error: s.error });
       return okJSON({ error: s.error });
     }
+    let r = await patchQueue(row.id, { status: "sent", sent_at: new Date().toISOString(), error: null });
     const adv = await advanceRow(row);
-    const r = await patchQueue(row.id, { status: "sent", sent_at: new Date().toISOString(), error: adv.advanced ? null : (adv.why || null) });
+    if (!adv.advanced) r = await patchQueue(row.id, { error: adv.why || "couldn't move to the next step" });
     return okJSON({ ok: true, row: r.data && r.data[0], advanced: adv.advanced, programDone: !!adv.done });
   }
 

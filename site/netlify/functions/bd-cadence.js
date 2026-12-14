@@ -84,6 +84,9 @@ exports.handler = async (event) => {
   if (body.run === "now") {
     const user = await sb.userFromToken(body.token);
     if (!user) return { statusCode: 401, body: "unauthorized" };
+    const pr = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
+    const mine = pr.data && pr.data[0] && pr.data[0].org_id;
+    if (!mine || mine !== (await orgId())) return { statusCode: 401, body: "unauthorized" };
     manual = true;
   } else if (!body.next_run) {
     return { statusCode: 401, body: "unauthorized" };

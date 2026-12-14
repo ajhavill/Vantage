@@ -505,7 +505,7 @@
   }
 
   function sendAll(btnEl) {
-    if (!confirm("Send every drafted email in the queue now?")) return;
+    if (!confirm("Send every drafted program email now?\n\nNotes on the news and meeting follow-ups are left for you to review one at a time.")) return;
     btnEl.disabled = true; btnEl.textContent = "Sending…";
     var failures = 0;
     function pass() {
@@ -517,7 +517,7 @@
             if (d && d.error) { alert(d.error); load(); return; }
             failures += (d && d.failed && d.failed.length) || 0;
             if (d && d.remaining > 0) { pass(); return; }
-            if (failures) alert(failures + " email" + (failures === 1 ? "" : "s") + " failed to send — they're marked in the queue with the reason.");
+            if (failures) alert(failures + " email" + (failures === 1 ? "" : "s") + " failed to send — they're still in the list below, marked with the reason. Open one to retry.");
             load();
           })
           .catch(function () { load(); });
@@ -1446,7 +1446,8 @@
     var id = q.id;
     var why = q.step_label || (q.source === "signal" ? "News: " + (q.signal_note || "") : "Manual touch");
     var meta = '<span class="' + (overdue(q.due_date) ? "late" : "") + '">Due ' + fmtDate(q.due_date) + "</span>" +
-      (q.email && isEmail ? " · " + esc(q.email) : "") + (q.phone && q.touch_type === "call" ? " · " + esc(q.phone) : "");
+      (q.email && isEmail ? " · " + esc(q.email) : "") + (q.phone && q.touch_type === "call" ? " · " + esc(q.phone) : "") +
+      (q.status === "failed" ? ' · <span class="late">Didn’t send: ' + esc(q.error || "unknown error") + "</span>" : "");
     var acts = isEmail
       ? '<button class="bdc-btn" onclick="__bdOpen(\'' + id + "')\">" + (open ? "Close" : "Review") + "</button>"
       : '<button class="bdc-btn" onclick="__bdAct(\'' + id + "','done',null,this)\">" + (q.touch_type === "call" ? "Call made" : "Printed and mailed") + "</button>" +
@@ -1538,7 +1539,7 @@
       return;
     }
     var q = d.queue || [];
-    var pendEmails = q.filter(function (x) { return x.touch_type === "email"; }).length;
+    var pendEmails = q.filter(function (x) { return x.touch_type === "email" && x.source === "cadence" && x.status !== "failed"; }).length;
     var list = statusList(d);
     var broken = list.filter(function (s) { return s[1] === "err"; });
 
@@ -1608,7 +1609,9 @@
     w.document.write("<!doctype html><html><head><meta charset=\"utf-8\"><title>Letters to mail — " + pEsc(today) + "</title><style>" + css + "</style></head><body>" + pull + letters + labels + "</body></html>");
     w.document.close();
     setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 300);
-    S.printed = rows.map(function (q) { return q.id; });
+    // only pieces that can actually go out: no address means no label, so it stays on the list
+    S.printed = withAddr.map(function (q) { return q.id; });
+    S.printSkipped = noAddr;
     render();
   }
   function printedDone(btn) {
@@ -1616,16 +1619,22 @@
     if (!ids.length) return;
     btn.disabled = true; btn.textContent = "Marking…";
     token(function (t) {
-      fetch("/.netlify/functions/bd-queue-act", { method: "POST", body: JSON.stringify({ token: t, action: "done_many", ids: ids }) })
-        .then(function (r) { return r.json(); })
-        .then(function (d) { if (d && d.error) alert(d.error); S.printed = null; load(); })
-        .catch(function () { S.printed = null; load(); });
+      // ten at a time, so a big batch never runs into the server's time limit
+      (function next(i) {
+        if (i >= ids.length) { S.printed = null; load(); return; }
+        fetch("/.netlify/functions/bd-queue-act", { method: "POST", body: JSON.stringify({ token: t, action: "done_many", ids: ids.slice(i, i + 10) }) })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { if (d && d.error) { alert(d.error); S.printed = null; load(); return; } next(i + 10); })
+          .catch(function () { alert("Some letters may not have been marked. Check the list and mark any that are left."); S.printed = null; load(); });
+      })(0);
     });
   }
   function printBarHtml() {
     var n = (S.printed || []).length;
     if (!n) return "";
-    return '<div class="bdc-plmsg"><b>' + n + " letter" + (n === 1 ? "" : "s") + " sent to the printer.</b> Once they’re signed and in the mail: " +
+    return '<div class="bdc-plmsg"><b>' + n + " letter" + (n === 1 ? "" : "s") + " sent to the printer.</b> " +
+      (S.printSkipped ? S.printSkipped + " with no address on file " + (S.printSkipped === 1 ? "was" : "were") + " left out and stay" + (S.printSkipped === 1 ? "s" : "") + " on your list. " : "") +
+      "Once they’re signed and in the mail: " +
       '<button class="bdc-btn pri" onclick="__bdPrinted(this)">Mark all ' + n + ' mailed</button> ' +
       '<button class="bdc-btn" onclick="__bdPrintCancel()">Not yet</button></div>';
   }
@@ -1681,8 +1690,8 @@
   function plState(r) {
     var e = S.pl.enr[r.company_id];
     if (e) return e.status === "active" ? "active" : "other";
-    if (!r.contact_count) return "nocontact";
     if (r.company_status === "do_not_contact") return "blocked";
+    if (!r.contact_count) return "nocontact";
     return r.classification === "direct_tenant" ? "ready" : "unverified";
   }
   function plVisible() {
@@ -1828,7 +1837,7 @@
     var reason = window.prompt(replied ? "What did they say? (shown on your call list)" : "Why are they warm? (shown on your call list)", replied ? "Replied" : "");
     if (reason === null) return;
     plPost({ action: "warm", enrollment_id: id, replied: !!replied, reason: reason }, function (d) {
-      S.pl.msg = d && d.error ? esc(d.error) : (replied ? "Marked as replied. Their sequence is stopped" : "Marked warm") + (d && d.queued ? " and a call is on Today." : ". No phone number on file, so no call was added.");
+      S.pl.msg = d && d.error ? esc(d.error) : (replied ? "Marked as replied. Their sequence is stopped" : "Marked warm") + (d && d.queued ? " and a call is on Today." : ". No new call was added: there’s no phone number on file, or one is already on Today.");
       S.pl.rows = null; loadPlist(true);
     });
   }
@@ -1848,9 +1857,13 @@
     var sb = getSB(); if (!sb || !company) return;
     token(function (t, user) {
       if (!user) return;
-      sb.from("deals").insert({ owner_id: user.id, client_name: company, stage: "needs" }).select().single().then(function (r) {
-        if (r.error) { S.pl.msg = "Couldn’t open a deal: " + esc(sbErr(r.error)); render(); return; }
-        window.location.href = "deals.html";
+      // one deal per company: a second click opens the one that's already there
+      sb.from("deals").select("id").eq("owner_id", user.id).eq("client_name", company).limit(1).then(function (ex) {
+        if (ex && ex.data && ex.data.length) { window.location.href = "deals.html"; return; }
+        sb.from("deals").insert({ owner_id: user.id, client_name: company, stage: "needs" }).select().single().then(function (r) {
+          if (r.error) { S.pl.msg = "Couldn’t open a deal: " + esc(sbErr(r.error)); render(); return; }
+          window.location.href = "deals.html";
+        });
       });
     });
   }
@@ -1925,8 +1938,9 @@
   window.__bdPlDeal = plDeal; window.__bdPlEnrich = plEnrich; window.__bdPlBrief = plBrief;
 
   window.__bdPlLoad = function () { S.pl.msg = null; loadPlist(true); };
-  window.__bdPlFilter = function (f) { S.pl.filter = f; render(); };
-  window.__bdPlSearch = function (v) { S.pl.q = v; render(); };
+  // a tick only ever applies to rows you can see
+  window.__bdPlFilter = function (f) { S.pl.filter = f; S.pl.sel = {}; render(); };
+  window.__bdPlSearch = function (v) { S.pl.q = v; S.pl.sel = {}; render(); };
   window.__bdPlSel = function (id, on) { S.pl.sel[id] = !!on; render(); };
   window.__bdPlAll = function (on) { plAllTargets(plVisible().slice(0, 200)).forEach(function (r) { S.pl.sel[r.tenancy_id] = !!on; }); render(); };
   window.__bdPlEnroll = plEnroll;

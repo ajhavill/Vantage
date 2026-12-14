@@ -130,7 +130,7 @@ async function markWarm(orgId, body) {
   if (!enr) return okJSON({ error: "That person isn't in outreach." });
   const replied = !!body.replied;
   const out = await warm.markWarm(orgId, enr, {
-    reason: String(body.reason || (replied ? "Replied" : "Marked warm")).slice(0, 200), pause: replied, source: "manual", key: "manual",
+    reason: String(body.reason || (replied ? "Replied" : "Marked warm")).slice(0, 200), pause: replied, source: "manual", key: (replied ? "replied:" : "warm:") + new Date().toISOString().slice(0, 10),
     touch: replied ? { type: "note", direction: "inbound", outcome: "replied", notes: String(body.reason || "") } : null
   });
   return okJSON(out.ok ? { ok: true, queued: out.queued } : { error: out.error });
@@ -145,7 +145,7 @@ async function meeting(orgId, body) {
   const co = bd.plainCompanyName(enr.company && enr.company.name) || "your company";
   const notes = String(body.notes || "").trim().slice(0, 2000);
   const out = await warm.markWarm(orgId, enr, {
-    reason: "Meeting held", pause: true, status: "meeting", call: false, source: "manual", key: "meeting", label: "Meeting follow-up",
+    reason: "Meeting held", pause: true, status: "meeting", call: false, source: "manual", key: "meeting:" + new Date().toISOString().slice(0, 10), label: "Meeting follow-up",
     email: {
       subject: "Good meeting today — next steps for " + co,
       body: "Hi " + first + ",\n\nThank you for the time today. To recap what we covered:\n\n" +
@@ -204,12 +204,21 @@ async function enrich(orgId, body) {
   if (!process.env.LUSHA_API_KEY) return okJSON({ error: "Contact lookup isn't connected yet (LUSHA_API_KEY)." });
   const ids = (Array.isArray(body.tenancy_ids) ? body.tenancy_ids : []).filter((x) => UUID.test(String(x))).slice(0, 10);
   if (!ids.length) return okJSON({ error: "Pick at least one company." });
-  const tr = await sb.rest("prospect_tenancies?org_id=eq." + orgId + "&id=in.(" + ids.join(",") + ")&select=id,company_id,company:prospect_companies(name,domain)");
+  const tr = await sb.rest("prospect_tenancies?org_id=eq." + orgId + "&id=in.(" + ids.join(",") + ")&select=id,company_id,company:prospect_companies(name,domain,status)");
   const seen = {}, found = [], missed = [];
   let credits = 0;
+  // never spend credits on a company that already has someone on file
+  const cids = Array.from(new Set((tr.data || []).map((t) => t.company_id)));
+  const have = {};
+  if (cids.length) {
+    const hr = await sb.rest("prospect_contacts?org_id=eq." + orgId + "&company_id=in.(" + cids.join(",") + ")&select=company_id");
+    (hr.data || []).forEach((x) => { have[x.company_id] = true; });
+  }
   for (const t of (tr.data || [])) {
     if (seen[t.company_id]) continue; seen[t.company_id] = true;
     const name = (t.company && t.company.name) || "";
+    if (t.company && t.company.status === "do_not_contact") { missed.push({ company: name, why: "marked do not contact" }); continue; }
+    if (have[t.company_id]) { missed.push({ company: name, why: "already has a contact" }); continue; }
     const domain = t.company && t.company.domain;
     const s = await lusha("contacts/prospecting", {
       pagination: { page: 0, size: 25 },

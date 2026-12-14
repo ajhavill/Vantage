@@ -23,7 +23,7 @@ function draft(enr, item) {
   const co = (enr.company && enr.company.name) || "your company";
   return {
     subject: "Saw the news about " + bd.plainCompanyName(co),
-    body: "Hi " + first + ",\n\nI saw the news — \"" + item.title + "\". Congratulations.\n\n" +
+    body: "Hi " + first + ",\n\nI saw the news — \"" + item.title + "\".\n\n" +
       "Changes like this usually touch the office sooner or later. If it would help to know what " + bd.plainCompanyName(co) +
       "'s options and leverage look like before that conversation starts, I'm glad to walk you through it in 15 minutes.\n\nAndrew Havill",
     signal_note: item.title + " — " + item.url
@@ -45,15 +45,27 @@ exports.handler = async (event) => {
   }
   const cutoff = Date.now() - MAX_AGE_DAYS * 86400000;
   let found = 0, failed = 0;
-  for (const enr of (er.data || [])) {
-    const name = bd.plainCompanyName(enr.company && enr.company.name);
-    let items = [];
-    if (name.length >= 4) {
+  // Fetch the feeds five at a time so a full run stays well inside the
+  // function's time limit; the database writes below stay one at a time.
+  const roster = er.data || [];
+  const feeds = new Array(roster.length);
+  for (let i = 0; i < roster.length; i += 5) {
+    await Promise.all(roster.slice(i, i + 5).map(async (enr, k) => {
+      const name = bd.plainCompanyName(enr.company && enr.company.name);
+      feeds[i + k] = [];
+      if (name.length < 4) return;
       try {
-        const res = await fetch("https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=" + encodeURIComponent('"' + name + '" when:14d'));
-        if (res.ok) items = bd.parseRss(await res.text()); else failed++;
+        const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 4000);
+        const res = await fetch("https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=" + encodeURIComponent('"' + name + '" when:14d'), { signal: ctl.signal });
+        clearTimeout(timer);
+        if (res.ok) feeds[i + k] = bd.parseRss(await res.text()); else failed++;
       } catch (e) { failed++; }
-    }
+    }));
+  }
+  for (let idx = 0; idx < roster.length; idx++) {
+    const enr = roster[idx];
+    const name = bd.plainCompanyName(enr.company && enr.company.name);
+    const items = feeds[idx] || [];
     const hits = items.filter((it) => it.url && it.published && Date.parse(it.published) >= cutoff && bd.newsMatches(it.title, name)).slice(0, 3);
     if (hits.length) {
       const ins = await sb.rest("prospect_signals?on_conflict=company_id,url", {
@@ -73,7 +85,7 @@ exports.handler = async (event) => {
       body: JSON.stringify({ news_checked_at: new Date().toISOString() }) });
   }
   const counts = { companies_checked: (er.data || []).length, new_signals: found, feed_errors: failed };
-  await warm.logRun(org, "bd-signals", failed === 0 || found > 0 || failed < counts.companies_checked, who + " run", counts);
+  await warm.logRun(org, "bd-signals", failed * 2 <= counts.companies_checked, who + " run" + (failed ? " — " + failed + " feed" + (failed === 1 ? "" : "s") + " didn't load" : ""), counts);
   return okJSON({ ok: true, counts: counts });
 };
 exports._draft = draft;
