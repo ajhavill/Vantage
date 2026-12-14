@@ -596,7 +596,10 @@
     parkingMin:null, builtAfter:null, plateMin:null, plateMax:null,
     // … and intel filters (multi-selects)
     inds:{}, owners:{} };
-  function bRBA(b){ var m=String(b.size||'').replace(/[^0-9]/g,''); return m?parseInt(m,10):0; }
+  function bRBA(b){
+    // sizes come as "120,000 SF", "~1.2M SF" or "85K": read the multiplier, don't just strip to digits ("~1.2M" was 12)
+    var t=String(b.size||'').replace(/,/g,''); var m=/(\d+(?:\.\d+)?)\s*([kKmM])?/.exec(t); if(!m) return 0;
+    var v=parseFloat(m[1]); if(m[2]) v*=(/m/i.test(m[2])?1e6:1e3); return Math.round(v); }
   function mktCnt(o){ return Object.keys(o).length; }
   function mktToggle(o,k){ if(o[k]) delete o[k]; else o[k]=true; }
   function numOrNull(v){ v=parseFloat(v); return isNaN(v)?null:v; }
@@ -1020,7 +1023,7 @@
     });
   }
   function reqClearLoaded(){ mktClearFilters(); } // mktClearFilters resets the loaded requirement too
-  function mktTogglePriorities(){ var p=document.getElementById('priobar'); if(!p) return; p.style.display=(p.style.display==='none'||!p.style.display)?'':'none'; }
+  function mktTogglePriorities(){ var p=document.getElementById('priobar'); if(!p) return; p.style.display=(getComputedStyle(p).display==='none')?'':'none'; }
   function renderMktSort(){
     var w=document.getElementById('mktSortWrap'); if(!w) return;
     w.innerHTML='<label class="mkt-sortlbl" for="mktSort">Sort</label><select id="mktSort" class="mkt-sortsel"><option value="match">Best match</option><option value="rent_asc">Rent: low to high</option><option value="rent_desc">Rent: high to low</option><option value="size_desc">Largest available</option><option value="name">Name A–Z</option></select>';
@@ -1593,7 +1596,7 @@
     var rk=document.getElementById('cRanks'); rk.innerHTML='';
     if(cSel===null) cSel=r[0].id;
     r.forEach(function(b,i){
-      var ct=b.byInd[cIndustry], share=Math.round((ct/b.total)*100);
+      var ct=b.byInd[cIndustry]||0, share=b.total?Math.round((ct/b.total)*100):0;
       var row=document.createElement('div');
       row.className='crow'+(b.id===cSel?' sel':'');
       row.onclick=function(){cSel=b.id; cRender(); if(compMap)compMap.setView([b.lat,b.lng],14,{animate:true});};
@@ -3412,6 +3415,8 @@
       return;
     }
     cmRes=null; cmSel=null;
+    // a new client's roster: drop the previous client's current-office baseline too
+    cmCurrent={raw:'',lat:null,lng:null}; var cmCurIn=document.getElementById('cmCurr'); if(cmCurIn) cmCurIn.value='';
     cmTeam=homes.map(function(p){ return {name:p.name||'', raw:(p.home||'').trim(), lat:null, lng:null, geo:'', times:null}; });
     // scope the commute to this client's best-fit buildings (their shortlist), not the whole market
     try{ var ids=matchFromIntake((it&&it.responses)||{}).slice(0,6).map(function(m){return m.b.id;}); if(ids.length) cmDestSet=new Set(ids); }catch(e){}
@@ -3425,7 +3430,7 @@
     document.getElementById('qX').addEventListener('click',qClose);
     m.addEventListener('click',function(e){ if(e.target===m) qClose(); });
     document.getElementById('qCreateBtn').addEventListener('click',qCreate);
-    document.getElementById('qCompany').addEventListener('keydown',function(e){ if(e.key==='Enter') qCreate(); });
+    document.getElementById('qCompany').addEventListener('keydown',function(e){ if(e.key==='Enter' && !e.repeat){ var b=document.getElementById('qCreateBtn'); if(!b||!b.disabled) qCreate(); } });
   })();
 
   // open the package builder pre-filled from questionnaire matches
