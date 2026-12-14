@@ -596,7 +596,10 @@
     parkingMin:null, builtAfter:null, plateMin:null, plateMax:null,
     // … and intel filters (multi-selects)
     inds:{}, owners:{} };
-  function bRBA(b){ var m=String(b.size||'').replace(/[^0-9]/g,''); return m?parseInt(m,10):0; }
+  function bRBA(b){
+    // sizes come as "120,000 SF", "~1.2M SF" or "85K": read the multiplier, don't just strip to digits ("~1.2M" was 12)
+    var t=String(b.size||'').replace(/,/g,''); var m=/(\d+(?:\.\d+)?)\s*([kKmM])?/.exec(t); if(!m) return 0;
+    var v=parseFloat(m[1]); if(m[2]) v*=(/m/i.test(m[2])?1e6:1e3); return Math.round(v); }
   function mktCnt(o){ return Object.keys(o).length; }
   function mktToggle(o,k){ if(o[k]) delete o[k]; else o[k]=true; }
   function numOrNull(v){ v=parseFloat(v); return isNaN(v)?null:v; }
@@ -1020,7 +1023,7 @@
     });
   }
   function reqClearLoaded(){ mktClearFilters(); } // mktClearFilters resets the loaded requirement too
-  function mktTogglePriorities(){ var p=document.getElementById('priobar'); if(!p) return; p.style.display=(p.style.display==='none'||!p.style.display)?'':'none'; }
+  function mktTogglePriorities(){ var p=document.getElementById('priobar'); if(!p) return; p.style.display=(getComputedStyle(p).display==='none')?'':'none'; }
   function renderMktSort(){
     var w=document.getElementById('mktSortWrap'); if(!w) return;
     w.innerHTML='<label class="mkt-sortlbl" for="mktSort">Sort</label><select id="mktSort" class="mkt-sortsel"><option value="match">Best match</option><option value="rent_asc">Rent: low to high</option><option value="rent_desc">Rent: high to low</option><option value="size_desc">Largest available</option><option value="name">Name A–Z</option></select>';
@@ -1376,6 +1379,7 @@
     document.getElementById('portfolioView').style.display='none';
     document.getElementById('competitionView').classList.remove('show');
     document.getElementById('detailView').classList.add('show');
+    document.getElementById('detailView').setAttribute('data-bid', curB.id);   // lets the spaces panel use the real building, not a name match
     setNav('portfolio'); setPriobar(true);
     document.getElementById('crumb').innerHTML='Santa Monica · <b>'+curB.name+'</b>';
     document.getElementById('dsrName').textContent=curB.name;
@@ -1593,7 +1597,7 @@
     var rk=document.getElementById('cRanks'); rk.innerHTML='';
     if(cSel===null) cSel=r[0].id;
     r.forEach(function(b,i){
-      var ct=b.byInd[cIndustry], share=Math.round((ct/b.total)*100);
+      var ct=b.byInd[cIndustry]||0, share=b.total?Math.round((ct/b.total)*100):0;
       var row=document.createElement('div');
       row.className='crow'+(b.id===cSel?' sel':'');
       row.onclick=function(){cSel=b.id; cRender(); if(compMap)compMap.setView([b.lat,b.lng],14,{animate:true});};
@@ -1736,12 +1740,16 @@
     if(!compsLoaded) compsLoad();
   };
 
+  var compsLoadSeq=0;
   function compsLoad(){
-    var mode=compsPitch?'client':'broker';
+    var mode=compsPitch?'client':'broker', seq=++compsLoadSeq;
     compsErr='';
+    // drop a response if pitch mode flipped (or a newer load started) since the request
+    var stale=function(){ return seq!==compsLoadSeq || mode!==(compsPitch?'client':'broker'); };
     compsCallFn({action:'list', mode:mode}).then(function(d){
+      if(stale()) return;
       compsData=(d&&d.comps)||[]; compsLoaded=true; renderComps();
-    }).catch(function(e){ compsErr=e.message||'Could not load comps.'; compsLoaded=true; renderComps(); });
+    }).catch(function(e){ if(stale()) return; compsErr=e.message||'Could not load comps.'; compsLoaded=true; renderComps(); });
   }
 
   function compsMoney(v){ return (v==null||isNaN(v))?'—':'$'+Number(v).toFixed(2); }
@@ -1858,13 +1866,22 @@
   }
 
   // ---- entry form (modal) ----
+  // Link a comp to a catalog building. Address first, via the shared matcher
+  // (same street number required — "2530 Wilshire" never links to 530 Wilshire);
+  // a name only counts when exactly one catalog building carries it (e.g. "SMBP"
+  // is shared by several buildings, so it never picks one on its own).
   function compsMatchBuilding(name,address){
-    var q=(name||'')+' '+(address||''); q=q.toLowerCase();
-    for(var i=0;i<BUILDINGS.length;i++){ var b=BUILDINGS[i];
-      if(name&&b.name&&b.name.toLowerCase()===name.toLowerCase()) return b;
-      if(address&&b.addr&&address.toLowerCase().indexOf(b.addr.toLowerCase().split(',')[0])>=0) return b;
+    var MS=window.MarketSpaces, nm=String(name||'').trim().toLowerCase();
+    var byName=nm?BUILDINGS.filter(function(b){ return b.name&&String(b.name).trim().toLowerCase()===nm; }):[];
+    if(address&&MS&&MS.addressesMatch){
+      var A=MS.normalizeAddress(address);
+      if(A.num){
+        var hits=BUILDINGS.filter(function(b){ return b.addr&&MS.addressesMatch(A,MS.normalizeAddress(b.addr)); });
+        if(hits.length===1) return hits[0];
+        if(hits.length>1){ var both=hits.filter(function(b){ return byName.indexOf(b)>=0; }); return both.length===1?both[0]:null; }
+      }
     }
-    return null;
+    return byName.length===1?byName[0]:null;
   }
   function compsField(lbl,id,val,type,ph,attrs){ return '<label class="cmp-f"><span>'+lbl+'</span><input id="'+id+'" type="'+(type||'text')+'" value="'+(val==null?'':cmEsc(String(val)))+'"'+(ph?' placeholder="'+cmEsc(ph)+'"':'')+' '+(attrs||'')+'></label>'; }
   function compsOpenForm(c){
@@ -1973,7 +1990,7 @@
       var saved=d&&d.comp; if(saved){ var i=compsData.map(function(x){return x.id;}).indexOf(saved.id); if(i>=0) compsData[i]=saved; else compsData.unshift(saved); }
       var modal=document.getElementById('cmpModal'); if(modal) modal.remove();
       renderComps();
-    }).catch(function(e){ btn.disabled=false; btn.textContent='Add comp'; alert('Save failed: '+(e.message||e)); });
+    }).catch(function(e){ btn.disabled=false; btn.textContent=o.id?'Save changes':'Add comp'; alert('Save failed: '+(e.message||e)); });
   }
 
   // ---- CSV import (modal) ----
@@ -1992,7 +2009,8 @@
     var idx={}; hdr.forEach(function(h,i){ idx[h]=i; });
     var get=function(r,name){ var i=idx[name]; return i==null?'':(r[i]||'').trim(); };
     var b=function(r,name){ var s=get(r,name).toLowerCase(); return s==='1'||s==='true'||s==='yes'||s==='y'; };
-    var nu=function(r,name){ var x=parseFloat(get(r,name)); return isFinite(x)?x:null; };
+    // "10,000" / "$36.00" / "3%" / " 5 " -> numbers; strip $ , % and spaces before parsing
+    var nu=function(r,name){ var t=get(r,name).replace(/[$,%\s]/g,''); if(!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t)) return null; var x=parseFloat(t); return isFinite(x)?x:null; };
     return rows.slice(1).map(function(r){
       var escType=(get(r,'escalation_type')||'none').toLowerCase(); if(['none','percent','fixed','schedule'].indexOf(escType)<0) escType='none';
       var bname=get(r,'building_name'), addr=get(r,'address'), match=compsMatchBuilding(bname,addr);
@@ -2033,7 +2051,9 @@
           if(!parsed.length){ prev.innerHTML='<div class="cmp-imp-err">No data rows found. Make sure row 1 is a header.</div>'; return; }
           var sample=parsed.slice(0,5).map(function(o){ var m=CompsMath.computeMetrics({rsf:o.rsf,term_months:o.term_months,face_rate:o.face_rate,escalation:o.escalation,free_rent_months:o.free_rent_months,ti_allowance_psf:o.ti_allowance_psf,opex_psf:o.opex_psf,parking_ratio:o.parking.ratio,parking_rate:o.parking.rate,discount_rate:o.discount_rate});
             return '<tr><td>'+cmEsc(o.building_name||o.tenant||'—')+'</td><td class="cmp-num">'+(o.rsf?Number(o.rsf).toLocaleString():'—')+'</td><td class="cmp-num">'+compsMoney(m.net_effective_rent_psf)+'</td></tr>'; }).join('');
-          prev.innerHTML='<div class="cmp-imp-ok">Parsed <b>'+parsed.length+'</b> comp'+(parsed.length===1?'':'s')+'. Preview (net effective computed):</div>'+
+          var incomplete=[]; parsed.forEach(function(o,i){ var miss=[]; if(!(o.rsf>0))miss.push('RSF'); if(!(o.term_months>0))miss.push('term'); if(o.face_rate==null)miss.push('face rate'); if(miss.length) incomplete.push('row '+(i+2)+' ('+miss.join(', ')+')'); });
+          var incHtml=incomplete.length?'<div class="cmp-imp-err">'+incomplete.length+' row'+(incomplete.length===1?' is':'s are')+' missing RSF, term or face rate and will import without metrics: '+cmEsc(incomplete.slice(0,8).join('; '))+(incomplete.length>8?'; …':'')+'</div>':'';
+          prev.innerHTML=incHtml+'<div class="cmp-imp-ok">Parsed <b>'+parsed.length+'</b> comp'+(parsed.length===1?'':'s')+'. Preview (net effective computed):</div>'+
             '<table class="cmp-table cmp-imp-table"><thead><tr><th>Building / tenant</th><th class="cmp-num">RSF</th><th class="cmp-num">Net eff. $/SF</th></tr></thead><tbody>'+sample+'</tbody></table>'+(parsed.length>5?'<div class="cmp-imp-more">…and '+(parsed.length-5)+' more</div>':'');
           document.getElementById('cmpImpGo').disabled=false;
         }catch(err){ document.getElementById('cmpImpPreview').innerHTML='<div class="cmp-imp-err">Could not read that file: '+cmEsc(err.message||String(err))+'</div>'; }
@@ -2042,7 +2062,13 @@
     document.getElementById('cmpImpGo').onclick=function(){
       if(!parsed.length) return; var btn=this; btn.disabled=true; btn.textContent='Importing…';
       compsCallFn({action:'import', comps:parsed}).then(function(d){
-        close(); compsLoaded=false; showComps(); alert('Imported '+((d&&d.imported)||0)+' comp'+(((d&&d.imported)||0)===1?'':'s')+'.');
+        close(); compsLoaded=false; showComps();
+        var n=(d&&d.imported)||0, msg='Imported '+n+' comp'+(n===1?'':'s')+'.';
+        // row numbers from the server are 1-based data rows; +1 = the spreadsheet row (header is row 1)
+        if(d&&d.skipped_existing) msg+='\nSkipped '+d.skipped_existing+' already imported (rows '+d.skipped_rows.map(function(r){return r+1;}).join(', ')+').';
+        if(d&&d.duplicate_rows&&d.duplicate_rows.length) msg+='\nSkipped '+d.duplicate_rows.length+' duplicate row'+(d.duplicate_rows.length===1?'':'s')+' in the file (rows '+d.duplicate_rows.map(function(r){return r+1;}).join(', ')+').';
+        if(d&&d.incomplete&&d.incomplete.length) msg+='\n'+d.incomplete.length+' incomplete (no metrics until finished): '+d.incomplete.map(function(x){return 'row '+(x.row+1)+' missing '+x.missing.join('/');}).join('; ')+'.';
+        alert(msg);
       }).catch(function(e){ btn.disabled=false; btn.textContent='Import'; alert('Import failed: '+(e.message||e)); });
     };
   }
@@ -3390,6 +3416,8 @@
       return;
     }
     cmRes=null; cmSel=null;
+    // a new client's roster: drop the previous client's current-office baseline too
+    cmCurrent={raw:'',lat:null,lng:null}; var cmCurIn=document.getElementById('cmCurr'); if(cmCurIn) cmCurIn.value='';
     cmTeam=homes.map(function(p){ return {name:p.name||'', raw:(p.home||'').trim(), lat:null, lng:null, geo:'', times:null}; });
     // scope the commute to this client's best-fit buildings (their shortlist), not the whole market
     try{ var ids=matchFromIntake((it&&it.responses)||{}).slice(0,6).map(function(m){return m.b.id;}); if(ids.length) cmDestSet=new Set(ids); }catch(e){}
@@ -3403,7 +3431,7 @@
     document.getElementById('qX').addEventListener('click',qClose);
     m.addEventListener('click',function(e){ if(e.target===m) qClose(); });
     document.getElementById('qCreateBtn').addEventListener('click',qCreate);
-    document.getElementById('qCompany').addEventListener('keydown',function(e){ if(e.key==='Enter') qCreate(); });
+    document.getElementById('qCompany').addEventListener('keydown',function(e){ if(e.key==='Enter' && !e.repeat){ var b=document.getElementById('qCreateBtn'); if(!b||!b.disabled) qCreate(); } });
   })();
 
   // open the package builder pre-filled from questionnaire matches

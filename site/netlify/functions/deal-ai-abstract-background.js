@@ -75,7 +75,9 @@ async function abstractWithClaude(pdfB64, filename) {
     headers: { "Content-Type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
     body: JSON.stringify({
       model: "claude-opus-4-8",
-      max_tokens: 8000,
+      // adaptive thinking shares this budget; a long lease could spend all 8000
+      // on thinking and return no answer at all
+      max_tokens: 16000,
       thinking: { type: "adaptive" },
       output_config: { effort: "high", format: { type: "json_schema", schema: SCHEMA } },
       system: system,
@@ -90,10 +92,71 @@ async function abstractWithClaude(pdfB64, filename) {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data && data.error && data.error.message) || ("Anthropic HTTP " + res.status));
+  if (!data || typeof data !== "object") throw new Error("the AI service sent back an unreadable reply — try again");
   if (data.stop_reason === "refusal") throw new Error("The model's safety system declined this request.");
+  if (data.stop_reason === "max_tokens") throw new Error("the document was too long to read in one go");
   const textBlock = (data.content || []).filter((b) => b.type === "text")[0];
   if (!textBlock || !textBlock.text) throw new Error("No abstraction returned.");
-  return JSON.parse(textBlock.text);
+  let out;
+  try { out = JSON.parse(textBlock.text); } catch (e) { throw new Error("the AI's answer was incomplete — try again"); }
+  if (!out || typeof out !== "object" || Array.isArray(out)) throw new Error("the AI's answer was empty — try again");
+  return out;
+}
+
+const WHDR = { "Content-Type": "application/json", Prefer: "return=minimal" };
+function isIsoDate(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + "T00:00:00Z");
+  return !isNaN(d) && d.toISOString().slice(0, 10) === s;
+}
+function dbMsg(r) { try { const j = JSON.parse(r.text || ""); if (j && j.message) return j.message; } catch (e) { /* not JSON */ } return r.text || ("HTTP " + r.status); }
+function numOrNull(v) { return (typeof v === "number" && isFinite(v)) ? v : null; }
+function strOrNull(v) { return (v == null || v === "") ? null : String(v); }
+
+// Operator log (queryable). Never allowed to mask the original failure.
+async function logFail(note, ctx) {
+  try {
+    await sb.rest("bd_job_runs", { method: "POST", headers: WHDR,
+      body: JSON.stringify({ job: "deal-ai-abstract", ok: false, note: String(note).slice(0, 500), counts: ctx || null }) });
+  } catch (e) { /* best-effort */ }
+}
+
+// A background function answers 202 before running, so the broker never sees a
+// failure unless it is written somewhere they look. Only called AFTER deal
+// ownership is proven. The marker goes in data.__ai — the field the deal page's
+// "AI lease review" panel already renders — as a high-severity line, so it is
+// visible with no page change; data.__ai_error keeps the raw reason.
+//   * abstract exists → its typed fields are untouched; the failure line is put
+//     at the top of the review (any earlier AI flags are kept below it)
+//   * none exists    → a minimal, client-hidden placeholder abstract is created;
+//     the next successful read fills it in (see __ai_placeholder below)
+async function failAbstract(dealId, reason, meta) {
+  const note = String(reason || "unknown error").slice(0, 300);
+  await logFail(note, { dealId: dealId, file: meta.filename });
+  const at = new Date().toISOString();
+  const line = { severity: "high", issue: "⚠ The AI couldn't read " + (meta.filename || "the lease") + " — " + note + ". Nothing was abstracted; run “Read the lease” again." };
+  try {
+    const r = await sb.rest("lease_abstracts?deal_id=eq." + dealId + "&select=id,data&order=created_at&limit=1");
+    const existing = r.ok && r.data && r.data[0];
+    let w;
+    if (existing) {
+      const data = Object.assign({}, existing.data || {});
+      const prev = data.__ai && Array.isArray(data.__ai.review) ? data.__ai.review.filter((x) => !(x && /^⚠ The AI couldn't read/.test(x.issue || ""))) : [];
+      data.__ai = Object.assign({}, data.__ai || {}, { review: [line].concat(prev), confidence: "failed", failed: true, at: at });
+      data.__ai_error = { error: note, filename: meta.filename || null, source_path: meta.source_path || null, at: at };
+      w = await sb.rest("lease_abstracts?id=eq." + existing.id, { method: "PATCH", headers: WHDR, body: JSON.stringify({ data: data, updated_at: at }) });
+    } else {
+      w = await sb.rest("lease_abstracts", { method: "POST", headers: WHDR, body: JSON.stringify({
+        deal_id: dealId, client_visible: false,
+        data: {
+          __ai_placeholder: true,
+          __ai: { review: [line], confidence: "failed", failed: true, is_lease: true, filename: meta.filename || null, source_path: meta.source_path || null, at: at },
+          __ai_error: { error: note, filename: meta.filename || null, source_path: meta.source_path || null, at: at }
+        }
+      }) });
+    }
+    if (!w.ok) console.log("ai-abstract: failure marker write rejected:", w.text);
+  } catch (e) { console.log("ai-abstract: failure marker write failed:", e.message); }
 }
 
 exports.handler = async (event) => {
@@ -101,29 +164,32 @@ exports.handler = async (event) => {
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
   const user = await sb.brokerFromToken(body.token);
-  if (!user) { console.log("ai-abstract: unauthorized"); return { statusCode: 401, body: "unauthorized" }; }
-  if (!process.env.ANTHROPIC_API_KEY) { console.log("ai-abstract: ANTHROPIC_API_KEY not set"); return { statusCode: 500, body: "no key" }; }
+  if (!user) { console.log("ai-abstract: unauthorized"); await logFail("unauthorized — broker token rejected", null); return { statusCode: 401, body: "unauthorized" }; }
 
   const dealId = String(body.dealId || ""), storagePath = String(body.storagePath || "");
-  if (!sb.isUuid(dealId) || !storagePath) return { statusCode: 400, body: "missing fields" };
-  if (!sb.safePath(storagePath)) return { statusCode: 400, body: "bad path" };
-  if (storagePath.split("/")[0] !== dealId) { console.log("ai-abstract: path/deal mismatch"); return { statusCode: 400, body: "bad path" }; }
+  if (!sb.isUuid(dealId) || !storagePath) { await logFail("missing fields", { dealId: dealId }); return { statusCode: 400, body: "missing fields" }; }
 
+  // Ownership before ANY write to the deal's abstract (service_role bypasses RLS).
   let deal = null;
   try { const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id&limit=1"); deal = r.data && r.data[0]; } catch (e) {}
-  if (!deal || deal.owner_id !== user.id) { console.log("ai-abstract: deal not owned by user"); return { statusCode: 403, body: "forbidden" }; }
+  if (!deal || deal.owner_id !== user.id) { console.log("ai-abstract: deal not owned by user"); await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
+
+  const meta = { filename: body.filename || null, source_path: storagePath };
+  if (!process.env.ANTHROPIC_API_KEY) { console.log("ai-abstract: ANTHROPIC_API_KEY not set"); await failAbstract(dealId, "ANTHROPIC_API_KEY is not set on the site", meta); return { statusCode: 500, body: "no key" }; }
+  if (!sb.safePath(storagePath)) { await failAbstract(dealId, "the upload path was invalid", meta); return { statusCode: 400, body: "bad path" }; }
+  if (storagePath.split("/")[0] !== dealId) { console.log("ai-abstract: path/deal mismatch"); await failAbstract(dealId, "the upload path did not match this deal", meta); return { statusCode: 400, body: "bad path" }; }
 
   let pdfB64;
   try { pdfB64 = await fetchPdfBase64(storagePath); }
-  catch (e) { console.log("ai-abstract: pdf fetch failed:", e.message); return { statusCode: 200, body: "pdf fetch failed" }; }
+  catch (e) { console.log("ai-abstract: pdf fetch failed:", e.message); await failAbstract(dealId, "couldn't read the uploaded file back from storage (" + e.message + ")", meta); return { statusCode: 200, body: "pdf fetch failed" }; }
 
   let ex;
   try { ex = await abstractWithClaude(pdfB64, body.filename); }
-  catch (e) { console.log("ai-abstract: abstraction failed:", e.message); return { statusCode: 200, body: "abstract failed" }; }
+  catch (e) { console.log("ai-abstract: abstraction failed:", e.message); await failAbstract(dealId, e.message || String(e), meta); return { statusCode: 200, body: "abstract failed" }; }
 
-  const ab = ex.abstract || {};
+  const ab = (ex.abstract && typeof ex.abstract === "object") ? ex.abstract : {};
   const aiMeta = {
-    review: Array.isArray(ex.risk_review) ? ex.risk_review : [],
+    review: Array.isArray(ex.risk_review) ? ex.risk_review.filter((r) => r && r.issue) : [],
     confidence: ex.confidence || "low",
     is_lease: ex.is_lease !== false,
     filename: body.filename || null,
@@ -131,39 +197,69 @@ exports.handler = async (event) => {
     at: new Date().toISOString()
   };
 
+  // Dates must be real YYYY-MM-DD for the date columns (and the critical-dates
+  // feed). "Upon substantial completion…", "2027-02-30" or "January 31, 2032"
+  // would make the whole INSERT fail, so a non-ISO date is kept as TEXT on a
+  // key_dates line (date left blank) for the broker to resolve by hand.
+  const keyDates = [];
+  const dateField = (v, label) => {
+    if (v == null || v === "") return null;
+    if (isIsoDate(v)) return v;
+    keyDates.push({ label: label + " (as written: " + String(v).slice(0, 200) + ")", date: null });
+    return null;
+  };
+  const commencement = dateField(ab.commencement_date, "Commencement");
+  const expiration = dateField(ab.expiration_date, "Expiration");
+  (Array.isArray(ex.key_dates) ? ex.key_dates : []).forEach((k) => {
+    if (!k || !(k.label || k.date)) return;
+    const label = strOrNull(k.label) || "Critical date";
+    if (k.date == null || k.date === "" || isIsoDate(k.date)) keyDates.push({ label: label, date: k.date || null });
+    else keyDates.push({ label: label + " (as written: " + String(k.date).slice(0, 200) + ")", date: null });
+  });
+
   // does an abstract already exist for this deal?
   let existing = null;
-  try { const r = await sb.rest("lease_abstracts?deal_id=eq." + dealId + "&select=id,data&order=created_at&limit=1"); existing = r.data && r.data[0]; } catch (e) {}
+  try { const r = await sb.rest("lease_abstracts?deal_id=eq." + dealId + "&select=id,data&order=created_at&limit=1"); existing = r.ok && r.data && r.data[0]; } catch (e) {}
+  // a placeholder left by an earlier FAILED read has no broker-typed fields — fill it
+  const placeholder = !!(existing && existing.data && existing.data.__ai_placeholder);
 
+  const fields = {
+    tenant_name: strOrNull(ab.tenant_name), landlord_name: strOrNull(ab.landlord_name), premises: strOrNull(ab.premises),
+    size_sf: numOrNull(ab.size_sf), commencement_date: commencement, expiration_date: expiration,
+    base_rent_psf: numOrNull(ab.base_rent_psf), security_deposit: numOrNull(ab.security_deposit),
+    escalations: strOrNull(ab.escalations), options: strOrNull(ab.options),
+    key_dates: keyDates
+  };
+
+  let w;
   try {
-    if (existing) {
+    if (existing && !placeholder) {
       // SAFE: never touch the broker's typed fields — only merge the AI review into data
       const mergedData = Object.assign({}, existing.data || {}, { __ai: aiMeta });
-      await sb.rest("lease_abstracts?id=eq." + existing.id, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+      delete mergedData.__ai_error;
+      w = await sb.rest("lease_abstracts?id=eq." + existing.id, {
+        method: "PATCH", headers: WHDR,
         body: JSON.stringify({ data: mergedData, updated_at: new Date().toISOString() })
       });
-      console.log("ai-abstract: merged review into existing abstract", existing.id);
+    } else if (existing && placeholder) {
+      w = await sb.rest("lease_abstracts?id=eq." + existing.id, {
+        method: "PATCH", headers: WHDR,
+        body: JSON.stringify(Object.assign({}, fields, { data: { __ai: aiMeta }, updated_at: new Date().toISOString() }))
+      });
     } else {
       // create a pre-filled abstract for the broker to verify; keep it hidden from the client
-      const row = {
-        deal_id: dealId,
-        tenant_name: ab.tenant_name, landlord_name: ab.landlord_name, premises: ab.premises,
-        size_sf: ab.size_sf, commencement_date: ab.commencement_date, expiration_date: ab.expiration_date,
-        base_rent_psf: ab.base_rent_psf, security_deposit: ab.security_deposit,
-        escalations: ab.escalations, options: ab.options,
-        key_dates: Array.isArray(ex.key_dates) ? ex.key_dates.filter((k) => k && (k.label || k.date)) : [],
-        data: { __ai: aiMeta }, client_visible: false
-      };
-      await sb.rest("lease_abstracts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-        body: JSON.stringify(row)
+      w = await sb.rest("lease_abstracts", {
+        method: "POST", headers: WHDR,
+        body: JSON.stringify(Object.assign({ deal_id: dealId }, fields, { data: { __ai: aiMeta }, client_visible: false }))
       });
-      console.log("ai-abstract: created pre-filled abstract for deal", dealId);
     }
-  } catch (e) { console.log("ai-abstract: write failed:", e.message); return { statusCode: 200, body: "save failed" }; }
-
+  } catch (e) { w = { ok: false, text: e.message }; }
+  // sb.rest resolves on a non-2xx reply — check it, or a rejected write logs "success"
+  if (!w.ok) {
+    console.log("ai-abstract: write failed:", w.text);
+    await failAbstract(dealId, "the abstract couldn't be saved (" + String(dbMsg(w)).slice(0, 160) + ")", meta);
+    return { statusCode: 200, body: "save failed" };
+  }
+  console.log("ai-abstract:", existing && !placeholder ? "merged review into existing abstract " + existing.id : "wrote pre-filled abstract for deal " + dealId);
   return { statusCode: 200, body: JSON.stringify({ ok: true, risks: aiMeta.review.length }) };
 };

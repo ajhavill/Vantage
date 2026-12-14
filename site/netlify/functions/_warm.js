@@ -24,7 +24,9 @@ async function markWarm(org, enr, opts) {
   if (!r.ok) return { ok: false, error: "enrollment update " + r.status };
 
   if (opts.pause) {
-    await sb.rest("bd_queue?org_id=eq." + org + "&enrollment_id=eq." + enr.id + "&status=eq.pending&source=eq.cadence", {
+    // failed program emails too: otherwise a retry from Today would send the
+    // next program email to someone who just answered
+    await sb.rest("bd_queue?org_id=eq." + org + "&enrollment_id=eq." + enr.id + "&status=in.(pending,failed)&source=eq.cadence", {
       method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ status: "skipped" })
     });
   }
@@ -53,13 +55,17 @@ async function markWarm(org, enr, opts) {
       dedup_key: "w:" + enr.id + "|call|" + (opts.key || today)
     }));
   }
-  let queued = 0;
+  let queued = 0, landed = [];
+  const wantCall = opts.call !== false;
   if (rows.length) {
     const ins = await sb.rest("bd_queue?on_conflict=org_id,dedup_key", {
       method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify(rows)
     });
-    queued = Array.isArray(ins.data) ? ins.data.length : 0;   // what actually landed, not what was tried
+    landed = Array.isArray(ins.data) ? ins.data : [];
+    queued = landed.length;   // what actually landed, not what was tried
   }
+  // what happened to the call, so the screen can say so accurately
+  const call = !wantCall ? "not_requested" : !canCall ? "no_phone" : landed.some((x) => x.touch_type === "call") ? "queued" : "already_today";
   if (opts.touch) {
     await sb.rest("prospect_touches", {
       method: "POST", headers: JSON_MIN,
@@ -72,7 +78,7 @@ async function markWarm(org, enr, opts) {
       method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ outreach_status: opts.status === "meeting" ? "meeting" : "responded", last_contact_date: today })
     });
   }
-  return { ok: true, queued: queued };
+  return { ok: true, queued: queued, call: call };
 }
 
 const ENR_SELECT = "id,org_id,contact_id,company_id,tenancy_id,status,step,warm,enrolled_at," +
@@ -97,11 +103,10 @@ async function caller(event) {
   if (event && event.body) { try { body = JSON.parse(event.body); } catch (e) { body = {}; } }
   if (body.run === "now") {
     // a signed-in broker of the org the job runs for; not just any login
-    const user = await sb.userFromToken(body.token);
+    // brokerFromToken refuses client logins and deactivated brokers
+    const user = await sb.brokerFromToken(body.token);
     if (!user) return null;
-    const pr = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
-    const mine = pr.data && pr.data[0] && pr.data[0].org_id;
-    return mine && mine === (await orgId()) ? "manual" : null;
+    return user.org_id === (await orgId()) ? "manual" : null;
   }
   return body.next_run ? "scheduled" : null;
 }

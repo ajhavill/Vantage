@@ -61,17 +61,64 @@ async function dueContacts() {
   return (r.data && r.data.results) || [];
 }
 
+// The program steps, with the collateral each step points at (asset_id ->
+// bd_assets.file_path). If the asset library isn't in this database, the steps
+// are read without it rather than not at all.
+async function loadSteps(org) {
+  const cols = "step,touch_type,subject,body,label,day_offset,attachment_path";
+  let tr = await sb.rest("bd_templates?org_id=eq." + org + "&select=" + encodeURIComponent(cols + ",asset:bd_assets(file_path)"));
+  if (!tr.ok) tr = await sb.rest("bd_templates?org_id=eq." + org + "&select=" + cols);
+  return bd.stepsFrom(tr.data || []);
+}
+
+const PER_RUN = 300;
 // Enrolled prospects due a touch, with the contact, company and building needed
 // to draft it. `missing` = the prospect tables aren't in this database yet.
+// People whose touch is already drafted and waiting on Today (pending or
+// failed) are passed over, so a backlog bigger than one run still gets drafted
+// over the next runs instead of the same first 300 being read every day.
 async function dueEnrollments(org, todayIso) {
-  const sel = "id,contact_id,company_id,tenancy_id,status,step,next_touch_date," +
+  const sel = "id,contact_id,company_id,tenancy_id,status,step,next_touch_date,enrolled_at," +
     "contact:prospect_contacts(full_name,first_name,last_name,title,work_email,mobile_phone,direct_phone,do_not_call,do_not_mail,mail_street,mail_suite,mail_city,mail_state,mail_zip)," +
     "company:prospect_companies(name,status)," +
     "tenancy:prospect_tenancies(suite,building:prospect_buildings(address,city,state,zip,submarket))";
-  const r = await sb.rest("prospect_enrollments?org_id=eq." + org + "&status=eq.active&next_touch_date=lte." + todayIso +
-    "&select=" + encodeURIComponent(sel) + "&order=next_touch_date.asc&limit=300");
-  if (!r.ok) return { ok: false, missing: r.status === 404, error: "prospect roster read failed (" + r.status + "): " + (r.text || "").slice(0, 160), rows: [] };
-  return { ok: true, rows: r.data || [] };
+  const wr = await sb.rest("bd_queue?org_id=eq." + org + "&source=eq.cadence&status=in.(pending,failed)&select=enrollment_id&limit=50000");
+  const waiting = {};
+  (wr.data || []).forEach((x) => { if (x.enrollment_id) waiting[x.enrollment_id] = true; });
+  const rows = [];
+  for (let page = 0; page < 40 && rows.length < PER_RUN; page++) {
+    const r = await sb.rest("prospect_enrollments?org_id=eq." + org + "&status=eq.active&next_touch_date=lte." + todayIso +
+      "&select=" + encodeURIComponent(sel) + "&order=next_touch_date.asc,id.asc&limit=" + PER_RUN + "&offset=" + (page * PER_RUN));
+    if (!r.ok) {
+      if (page === 0) return { ok: false, missing: r.status === 404, error: "prospect roster read failed (" + r.status + "): " + (r.text || "").slice(0, 160), rows: [] };
+      break;
+    }
+    const got = r.data || [];
+    got.forEach((e) => { if (!waiting[e.id] && rows.length < PER_RUN) rows.push(e); });
+    if (got.length < PER_RUN) break;
+  }
+  await attachLastTouch(org, rows);
+  return { ok: true, rows: rows };
+}
+
+// Where each person stands is decided by their last completed program touch in
+// this run of their outreach (see _bd.doneFromKey): it survives builder edits
+// that move positions. Best-effort: without it the stored position is used.
+async function attachLastTouch(org, rows) {
+  for (let i = 0; i < rows.length; i += 100) {
+    const part = rows.slice(i, i + 100);
+    const r = await sb.rest("bd_queue?org_id=eq." + org + "&source=eq.cadence&status=in.(sent,done,skipped)&enrollment_id=in.(" +
+      part.map((e) => e.id).join(",") + ")&select=enrollment_id,dedup_key,created_at,updated_at&order=updated_at.desc&limit=5000");
+    if (!r.ok) continue;
+    const byEnr = {};
+    part.forEach((e) => { byEnr[e.id] = e; });
+    (r.data || []).forEach((x) => {
+      const e = byEnr[x.enrollment_id];
+      if (!e || e.last_key !== undefined) return;
+      if (e.enrolled_at && Date.parse(x.created_at) < Date.parse(e.enrolled_at)) return;   // from an earlier run
+      e.last_key = x.dedup_key;
+    });
+  }
 }
 
 exports.handler = async (event) => {
@@ -82,11 +129,9 @@ exports.handler = async (event) => {
   if (event && event.body) { try { body = JSON.parse(event.body); } catch (e) { body = {}; } }
   let manual = false;
   if (body.run === "now") {
-    const user = await sb.userFromToken(body.token);
-    if (!user) return { statusCode: 401, body: "unauthorized" };
-    const pr = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
-    const mine = pr.data && pr.data[0] && pr.data[0].org_id;
-    if (!mine || mine !== (await orgId())) return { statusCode: 401, body: "unauthorized" };
+    // brokerFromToken refuses client logins and deactivated brokers
+    const user = await sb.brokerFromToken(body.token);
+    if (!user || user.org_id !== (await orgId())) return { statusCode: 401, body: "unauthorized" };
     manual = true;
   } else if (!body.next_run) {
     return { statusCode: 401, body: "unauthorized" };
@@ -97,22 +142,33 @@ exports.handler = async (event) => {
 
   // The program definition lives in bd_templates (the builder):
   // label + day_offset + touch type + copy + attachment, ordered by day.
-  const tr = await sb.rest("bd_templates?org_id=eq." + org + "&select=step,touch_type,subject,body,label,day_offset,attachment_path");
-  const steps = bd.stepsFrom(tr.data || []);
+  // An org with no steps has no program: nothing is drafted (and nobody is
+  // closed out) until steps are added in the builder.
+  const steps = await loadSteps(org);
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
   const problems = [];
 
   // Roster 1: Vantage prospects.
-  const enr = await dueEnrollments(org, bd.iso(today));
+  const enr = steps.length ? await dueEnrollments(org, bd.iso(today)) : { ok: true, rows: [] };
   if (!enr.ok && !enr.missing) problems.push(enr.error);
   const pPlan = bd.planProspectTouches(enr.rows, steps, today);
   if (pPlan.complete.length) {
-    // nothing deliverable is left for these people: close them out
-    await sb.rest("prospect_enrollments?id=in.(" + pPlan.complete.join(",") + ")", {
+    // nothing deliverable is left for these people: close them out, and say so
+    // on their prospect row
+    await sb.rest("prospect_enrollments?org_id=eq." + org + "&status=eq.active&id=in.(" + pPlan.complete.join(",") + ")", {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
       body: JSON.stringify({ status: "complete", completed_at: new Date().toISOString(), next_touch_date: null })
     });
+    const done = {}; pPlan.complete.forEach((id) => { done[id] = true; });
+    const tids = enr.rows.filter((e) => done[e.id] && e.tenancy_id).map((e) => e.tenancy_id);
+    if (tids.length) {
+      await sb.rest("prospect_tenancies?org_id=eq." + org + "&id=in.(" + tids.join(",") + ")", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+        body: JSON.stringify({ outreach_status: "program_complete" })
+      });
+    }
   }
 
   // Roster 2: HubSpot (optional).
@@ -147,10 +203,10 @@ exports.handler = async (event) => {
 
   const skipped = pPlan.skipped.concat(hPlan.skipped);
   const counts = {
-    prospects_due: enr.rows.length, contacts_due: contacts.length, drafted: planned.length,
+    prospects_due: enr.rows.length, no_program: !steps.length || undefined, contacts_due: contacts.length, drafted: planned.length,
     new_in_queue: inserted, skipped: skipped.length, completed: pPlan.complete.length, program_steps: steps.length
   };
   const ok = !problems.length;
-  await logRun(org, ok, ok ? (manual ? "manual run" : "scheduled run") : problems.join(" | ").slice(0, 300), counts);
+  await logRun(org, ok, ok ? (manual ? "manual run" : "scheduled run") + (steps.length ? "" : " — the program has no steps, nothing drafted") : problems.join(" | ").slice(0, 300), counts);
   return okJSON({ ok: ok, counts: counts, skipped: skipped, error: ok ? undefined : problems.join(" | ") });
 };

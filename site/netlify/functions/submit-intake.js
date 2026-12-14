@@ -90,13 +90,15 @@ exports.handler = async (event) => {
   if (body.rosterFileName) update.roster_filename = String(body.rosterFileName).slice(0, 200);
   if (body.rosterData) update.roster_data = String(body.rosterData).slice(0, 8 * 1024 * 1024);
 
-  const r = await rest("intakes?slug=eq." + encodeURIComponent(slug), {
+  // status=neq.completed makes the one-submission rule hold even when two people
+  // submit the same link at the same moment: only the first write lands.
+  const r = await rest("intakes?slug=eq." + encodeURIComponent(slug) + "&status=neq.completed", {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Prefer: "return=representation" },
     body: JSON.stringify(update)
   });
   if (!r.ok) return json(500, { error: "Could not save: " + (r.text || r.status) });
-  if (!Array.isArray(r.data) || !r.data.length) return json(404, { error: "This questionnaire link is not valid." });
+  if (!Array.isArray(r.data) || !r.data.length) return json(409, { error: "This questionnaire has already been submitted. Reply to your broker to make a change." });
 
   const h = event.headers || {};
   // the link in the broker's email uses the site's own address, not a header a stranger can set

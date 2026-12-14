@@ -96,9 +96,12 @@
   async function linkIntake(intake, dealId){
     try{
       var responses=Object.assign({}, intake.responses||{}, {__deal:{id:dealId, at:new Date().toISOString()}});
-      await sb().from('intakes').update({responses:responses}).eq('slug',intake.slug);
+      // supabase reports a refusal in the result rather than throwing; only mark the
+      // questionnaire as having a deal when the save actually landed
+      var res=await sb().from('intakes').update({responses:responses}).eq('slug',intake.slug).select('slug');
+      if(res.error || !res.data || !res.data.length) throw new Error((res.error&&res.error.message)||'not saved');
       intake.responses=responses;
-    }catch(e){ /* non-fatal — the deal still exists */ }
+    }catch(e){ console.warn('Could not link the questionnaire to its deal:', e.message||e); /* the deal still exists */ }
   }
 
   /* ---------- add-a-building modal ---------- */
@@ -118,14 +121,24 @@
     document.getElementById('dlkX').onclick=closeModal;
 
     function fail(e){ var el=document.getElementById('dlkErr'); if(el) el.textContent=e.message||String(e); }
+    var busy=false;
     async function attach(deal){
+      if(busy) return;   // a double-click must not add the building twice
+      busy=true;
       try{
         var withTour=!!(document.getElementById('dlkTour')&&document.getElementById('dlkTour').checked);
-        var prop=await addProperty(deal.id,{building_id:building.id,name:building.name,address:building.addr||building.address,status:withTour?'touring':'considering'});
+        // already on this deal (an earlier click, or a retry after the tour stop failed)?
+        var prop=null;
+        if(building.id){
+          var ex=await sb().from('deal_properties').select('id').eq('deal_id',deal.id).eq('building_id',building.id).limit(1);
+          prop=ex.data&&ex.data[0]||null;
+        }
+        if(!prop) prop=await addProperty(deal.id,{building_id:building.id,name:building.name,address:building.addr||building.address,status:withTour?'touring':'considering'});
         if(withTour) await addTourStop(deal.id, prop.id, building.id||null, building.name);
         closeModal();
         toast('<span><b>'+esc(building.name)+'</b> added to <b>'+esc(deal.client_name)+'</b>'+(withTour?' with a proposed tour stop':'')+'.</span><a href="'+dealUrl(deal.id)+'">Open deal →</a>');
       }catch(e){ fail(e); }
+      finally{ busy=false; }
     }
     document.getElementById('dlkNewBtn').onclick=async function(){
       var name=(document.getElementById('dlkNewName').value||'').trim();

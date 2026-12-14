@@ -116,57 +116,6 @@ exports.handler = async () => {
     return { statusCode: 200, body: "read failed; nothing written" };
   }
 
-  const dealById = {}; (deals || []).forEach((d) => { dealById[d.id] = d; });
-  // idempotency: a task is "already there" if same deal + same title exists (done or not)
-  const seen = new Set(); (tasks || []).forEach((t) => seen.add((t.deal_id || "") + "|" + (t.title || "")));
-
-  const toCreate = [];
-  function plan(deal, title, dueDate, priority) {
-    if (!deal || !deal.owner_id) return;
-    const key = deal.id + "|" + title;
-    if (seen.has(key)) return;
-    seen.add(key);
-    toCreate.push({ deal_id: deal.id, owner_id: deal.owner_id, title: title, due_date: iso(dueDate), priority: priority });
-  }
-
-  (absts || []).forEach((a) => {
-    const deal = dealById[a.deal_id]; if (!deal) return;
-    // 1) lease critical dates within the lead window
-    (a.key_dates || []).forEach((k) => {
-      const d = parseDate(k && k.date); if (!d) return;
-      const du = daysUntil(d, base);
-      if (du >= 0 && du <= KEYDATE_LEAD_DAYS) plan(deal, "⏰ " + (k.label || "Lease critical date"), d, du <= 30 ? "high" : "normal");
-    });
-    // expiration as its own reminder
-    const exp = parseDate(a.expiration_date);
-    if (exp) {
-      const du = daysUntil(exp, base);
-      if (du >= 0 && du <= KEYDATE_LEAD_DAYS) plan(deal, "⏰ Lease expiration approaching", exp, du <= 60 ? "high" : "normal");
-      // 2) renewal outreach — for executed deals, ~9 months before expiry
-      if (deal.stage === "executed") {
-        const start = new Date(exp.getTime() - RENEWAL_MONTHS * 30 * DAY);
-        const dStart = daysUntil(start, base);
-        if (dStart <= RENEWAL_WINDOW_DAYS && daysUntil(exp, base) > 60) {
-          const due = dStart < 0 ? base : start;   // if we're already past the ideal start, make it due now
-          plan(deal, "🔄 Start renewal conversation (lease expires " + fmt(exp) + ")", due, "high");
-        }
-      }
-    }
-  });
-  return toCreate;
-}
-
-exports.handler = async () => {
-  if (!sb.configured()) { console.log("critical-dates: Supabase not configured"); return { statusCode: 200, body: "not configured" }; }
-  const base = today0();
-
-  // Pull the data (service_role bypasses RLS; we stamp owner_id from the deal).
-  let deals = [], absts = [], tasks = [], profiles = [];
-  try { deals = (await sb.rest("deals?select=id,owner_id,client_name,stage")).data || []; } catch (e) {}
-  try { absts = (await sb.rest("lease_abstracts?select=deal_id,key_dates,expiration_date")).data || []; } catch (e) {}
-  try { tasks = (await sb.rest("deal_tasks?select=deal_id,title,due_date,done,owner_id")).data || []; } catch (e) {}
-  try { profiles = (await sb.rest("profiles?select=id,email")).data || []; } catch (e) {}
-
   const dealById = {}; deals.forEach((d) => { dealById[d.id] = d; });
   const emailById = {}; profiles.forEach((p) => { if (p.email) emailById[p.id] = p.email; });
 

@@ -47,16 +47,19 @@ async function advanceProspect(row, steps) {
   if (!row.step || row.source !== "cadence") return { advanced: false, why: "not a cadence touch" };
   if (!steps) steps = await loadSteps(row.org_id);
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-  const adv = bd.advance(row.step, steps, today);
-  const er = await sb.rest("prospect_enrollments?id=eq." + row.enrollment_id + "&select=id,company_id,tenancy_id,contact_id&limit=1");
+  const adv = bd.advance(donePosition(row, steps), steps, today);
+  const er = await sb.rest("prospect_enrollments?org_id=eq." + row.org_id + "&id=eq." + row.enrollment_id + "&select=id,company_id,tenancy_id,contact_id&limit=1");
   const enr = er.data && er.data[0];
   if (!enr) return { advanced: false, why: "enrollment not found" };
   const patch = adv.done
     ? { step: adv.step, status: "complete", completed_at: new Date().toISOString(), next_touch_date: null }
     : { step: adv.step, next_touch_date: adv.next_touch_date };
-  const r = await sb.rest("prospect_enrollments?id=eq." + enr.id, {
-    method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" }, body: JSON.stringify(patch)
+  // Only a person still in the program moves: someone who replied, met or was
+  // stopped in the meantime keeps that status.
+  const r = await sb.rest("prospect_enrollments?id=eq." + enr.id + "&status=eq.active", {
+    method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify(patch)
   });
+  const moved = r.ok && Array.isArray(r.data) && r.data.length > 0;
   // history + list status are best-effort: the step advance above is what matters
   try {
     await sb.rest("prospect_touches", {
@@ -66,15 +69,37 @@ async function advanceProspect(row, steps) {
         touch_type: row.touch_type, direction: "outbound", outcome: row.step_label || null, bd_queue_id: row.id
       })
     });
-    if (enr.tenancy_id) {
+    if (enr.tenancy_id && moved) {
       await sb.rest("prospect_tenancies?id=eq." + enr.tenancy_id, {
         method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
         body: JSON.stringify({ outreach_status: adv.done ? "program_complete" : "in_program", last_contact_date: bd.iso(today) })
       });
     }
   } catch (e) { /* best-effort */ }
+  if (r.ok && !moved) return { advanced: false, done: false, why: "no longer in outreach — the program was not moved on" };
   return { advanced: r.ok, done: adv.done, why: r.ok ? null : "enrollment update " + r.status };
 }
+
+// How many steps of the CURRENT program this completed touch puts behind the
+// person: from the calendar tag in its dedup key when it has one (so builder
+// edits made since it was drafted don't shift them), else its drafted position.
+function donePosition(row, steps) {
+  const d = bd.doneFromKey(row.dedup_key, steps);
+  return d != null && d > 0 ? d : row.step;
+}
+
+// A row can be sent or completed only while it is still waiting: a touch that
+// was skipped (they replied, a meeting happened, outreach was stopped) or is
+// already done must never go out from a stale screen.
+function actionable(row) { return row.status === "pending" || row.status === "failed"; }
+
+// Missing mail settings fail every email the same way: say so once, up front.
+function sendingProblem() {
+  if (!process.env.RESEND_API_KEY) return "Sending isn't configured (RESEND_API_KEY). Nothing was sent.";
+  if (!(process.env.RESEND_FROM || process.env.EMAIL_FROM)) return "No from-address configured (RESEND_FROM / EMAIL_FROM). Nothing was sent.";
+  return null;
+}
+const PLACEHOLDER = "This email has no text of its own yet (the program step is blank). Write it with Edit, or Skip it.";
 
 // Advance whichever roster the row came from. A touch that isn't a program
 // step (a warm call, a meeting follow-up, a note on the news) has nothing to
@@ -142,13 +167,12 @@ exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  const user = await sb.userFromToken(body.token);
+  // brokerFromToken refuses client logins and deactivated brokers
+  const user = await sb.brokerFromToken(body.token);
   if (!user) return { statusCode: 401, body: "unauthorized" };
 
   // broker's org must own the row (service key bypasses RLS, so check explicitly)
-  const pr = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
-  const orgId = pr.data && pr.data[0] && pr.data[0].org_id;
-  if (!orgId) return { statusCode: 403, body: "no org" };
+  const orgId = user.org_id;
 
   const action = String(body.action || "");
 
@@ -157,13 +181,37 @@ exports.handler = async (event) => {
   // Approve-all: send every pending EMAIL in the org's queue (calls and mail
   // stay individual — they're physical actions). Batches of 15 per invocation
   // to stay inside the function time budget; the UI re-calls while remaining>0.
+  // Failed program emails are retried too, once per Approve-all: the UI passes
+  // back `started` (from the first call), and a row that failed after that
+  // moment is left for the broker instead of being retried in a loop.
   if (action === "send_all") {
-    const allR = await sb.rest("bd_queue?org_id=eq." + orgId + "&status=eq.pending&touch_type=eq.email&source=eq.cadence&select=*&order=due_date.asc&limit=100");
-    const all = allR.data || [];
+    const problem = sendingProblem();
+    if (problem) return okJSON({ error: problem });
+    const started = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(String(body.started || "")) ? String(body.started) : new Date().toISOString();
+    const base = "bd_queue?org_id=eq." + orgId + "&touch_type=eq.email&source=eq.cadence&select=*&order=due_date.asc&limit=100";
+    const [pendR, failR] = await Promise.all([
+      sb.rest(base + "&status=eq.pending"),
+      sb.rest(base + "&status=eq.failed&updated_at=lt." + encodeURIComponent(started))
+    ]);
+    // and never a row this same Approve-all already tried (`tried`, from the UI)
+    const tried = {};
+    (Array.isArray(body.tried) ? body.tried : []).slice(0, 1000).forEach((x) => { tried[String(x)] = true; });
+    // A failed email is retried only while its person is still active in outreach:
+    // someone who replied, was stopped or finished since must never get it. Failed
+    // HubSpot-roster rows (no enrollment) are left for the broker, as before.
+    let retry = (failR.data || []).filter((r) => !tried[r.id] && r.enrollment_id);
+    if (retry.length) {
+      const ids = Array.from(new Set(retry.map((r) => r.enrollment_id))).filter((x) => /^[0-9a-f-]{36}$/i.test(String(x)));
+      const er = ids.length ? await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=in.(" + ids.join(",") + ")&status=eq.active&select=id") : { ok: true, data: [] };
+      const live = {}; (er.ok && Array.isArray(er.data) ? er.data : []).forEach((e) => { live[e.id] = true; });
+      retry = er.ok ? retry.filter((r) => live[r.enrollment_id]) : [];
+    }
+    const all = (pendR.data || []).concat(retry);
     const batch = all.slice(0, 15);
     const steps = batch.length ? await loadSteps(orgId) : null;
     let sent = 0; const failed = [];
     for (const r of batch) {
+      if (bd.isPlaceholderEmail(r)) { await patchQueue(r.id, { status: "failed", error: PLACEHOLDER }); failed.push({ id: r.id, contact: r.contact_name, error: PLACEHOLDER }); continue; }
       const s = await sendEmail(r);
       if (!s.sent) { await patchQueue(r.id, { status: "failed", error: s.error }); failed.push({ id: r.id, contact: r.contact_name, error: s.error }); continue; }
       // record the send first: if the run is cut off here, the email must not go twice
@@ -172,7 +220,7 @@ exports.handler = async (event) => {
       if (!adv.advanced) await patchQueue(r.id, { error: adv.why || "couldn't move to the next step" });
       sent++;
     }
-    return okJSON({ ok: true, sent: sent, failed: failed, remaining: Math.max(0, all.length - batch.length) });
+    return okJSON({ ok: true, sent: sent, failed: failed, remaining: Math.max(0, all.length - batch.length), started: started });
   }
 
   // Print batch: mark a set of letters printed-and-mailed in one go. Only mail
@@ -209,7 +257,7 @@ exports.handler = async (event) => {
     if (row.enrollment_id && row.source === "cadence" && row.step && (row.status === "pending" || row.status === "failed")) {
       const steps = await loadSteps(orgId);
       const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-      const adv = bd.advance(row.step, steps, today);
+      const adv = bd.advance(donePosition(row, steps), steps, today);
       await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + row.enrollment_id + "&status=eq.active", {
         method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
         body: JSON.stringify(adv.done ? { step: adv.step, status: "complete", completed_at: new Date().toISOString(), next_touch_date: null }
@@ -223,6 +271,8 @@ exports.handler = async (event) => {
   if (action === "send") {
     if (row.touch_type !== "email") return okJSON({ error: "Only email touches can be sent — use 'done' for calls and mail." });
     if (row.status === "sent") return okJSON({ error: "Already sent." });
+    if (!actionable(row)) return okJSON({ error: "This email is no longer waiting to go out (it was " + row.status + ") — nothing was sent." });
+    if (bd.isPlaceholderEmail(row)) return okJSON({ error: PLACEHOLDER });
     const s = await sendEmail(row);
     if (!s.sent) {
       await patchQueue(row.id, { status: "failed", error: s.error });
@@ -237,6 +287,7 @@ exports.handler = async (event) => {
   if (action === "done") {
     if (row.touch_type === "email") return okJSON({ error: "Email touches are completed with 'send'." });
     if (row.status === "done") return okJSON({ error: "Already done." });
+    if (!actionable(row)) return okJSON({ error: "This touch is no longer waiting (it was " + row.status + ") — nothing was changed." });
     const adv = await advanceRow(row);
     const r = await patchQueue(row.id, { status: "done", sent_at: new Date().toISOString(), error: adv.advanced ? null : (adv.why || null) });
     return okJSON({ ok: true, row: r.data && r.data[0], advanced: adv.advanced, programDone: !!adv.done });

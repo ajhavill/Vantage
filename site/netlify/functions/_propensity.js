@@ -15,6 +15,9 @@
 const CFG = require("./_propensity-config");
 
 const MS_PER_MONTH = 1000 * 60 * 60 * 24 * 30.4375;
+// Expired-lease decay (months after expiry). Overridable from the config file.
+const EXPIRED_FULL_MONTHS = (CFG.expiration && CFG.expiration.expiredFullMonths) || 12;
+const EXPIRED_ZERO_MONTHS = (CFG.expiration && CFG.expiration.expiredZeroMonths) || 36;
 
 function monthsBetween(fromDate, toDate) {
   return (toDate.getTime() - fromDate.getTime()) / MS_PER_MONTH;
@@ -26,7 +29,15 @@ function expirationSub(mte) {
   if (mte === null || mte === undefined || isNaN(mte)) return 0;
   const { minMonths, maxMonths } = CFG.renewalWindow;
   const { horizonMonths, expiredScore, nearTermFloor } = CFG.expiration;
-  if (mte < 0) return expiredScore;                     // already expired (holdover)
+  if (mte < 0) {                                        // already expired (holdover)
+    // A holdover is hot right after expiry, but a lease that ended years ago is
+    // stale data (they've renewed or moved), not a signal: full score for the
+    // first EXPIRED_FULL_MONTHS after expiry, decaying linearly to 0 by EXPIRED_ZERO_MONTHS.
+    const past = -mte;
+    if (past <= EXPIRED_FULL_MONTHS) return expiredScore;
+    if (past >= EXPIRED_ZERO_MONTHS) return 0;
+    return expiredScore * (1 - (past - EXPIRED_FULL_MONTHS) / (EXPIRED_ZERO_MONTHS - EXPIRED_FULL_MONTHS));
+  }
   if (mte >= minMonths && mte <= maxMonths) return 1;   // inside the renewal window — peak
   if (mte < minMonths) {                                // nearer than the window
     return nearTermFloor + (1 - nearTermFloor) * (mte / minMonths);
@@ -43,8 +54,14 @@ function headcountSub(snapshots, now) {
     return { sub: 0, deltaPct: null };
   }
   const cutoff = now.getTime() - cfg.lookbackDays * 24 * 60 * 60 * 1000;
-  const inWindow = snapshots.filter(s => new Date(s.captured_at).getTime() >= cutoff);
-  const series = inWindow.length >= cfg.minSnapshots ? inWindow : snapshots;
+  // Only readings inside the lookback window count: falling back to the whole
+  // history would score a years-old headcount change as if it were current.
+  const inWindow = snapshots.filter(s => {
+    const t = new Date(s.captured_at).getTime();
+    return isFinite(t) && t >= cutoff && t <= now.getTime();
+  });
+  if (inWindow.length < cfg.minSnapshots) return { sub: 0, deltaPct: null };
+  const series = inWindow;
   const first = series[0];
   const last = series[series.length - 1];
   const base = Number(first.headcount);
@@ -104,8 +121,13 @@ function buildChips(tenant, mte, renewalFlag, deltaPct, components, now) {
       chips.push({ key: "expiration", weight: components.expiration, tone: "hot",
         label: "Renewal window · " + Math.round(mte) + " mo out" });
     } else if (mte < 0) {
-      chips.push({ key: "expiration", weight: components.expiration, tone: "hot",
-        label: "Lease expired · holdover" });
+      if (-mte <= EXPIRED_FULL_MONTHS) {
+        chips.push({ key: "expiration", weight: components.expiration, tone: "hot",
+          label: "Lease expired · holdover" });
+      } else {
+        chips.push({ key: "expiration", weight: components.expiration, tone: "warn",
+          label: "Lease expired " + Math.round(-mte) + " mo ago" });
+      }
     } else if (mte < CFG.renewalWindow.minMonths) {
       chips.push({ key: "expiration", weight: components.expiration, tone: "warn",
         label: "Expires in " + Math.round(mte) + " mo" });

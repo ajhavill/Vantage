@@ -628,13 +628,29 @@
   }
 
   /* ---------------- dossier block ---------------- */
+  // Which catalog building the open dossier shows. Display names are NOT unique
+  // ("SMBP" covers nine buildings, "Building A" two), so a name alone would show —
+  // and let you edit — another building's spaces. index.html's openDetail() keeps
+  // the id private, so identify the building by the dossier's name AND the address
+  // it renders in the hero; anything still ambiguous shows nothing rather than the
+  // wrong building's spaces.
   function currentDossierBuilding() {
     var dv = $("detailView");
     if (!dv || !dv.classList.contains("show")) return null;
-    var name = ($("dsrName") || {}).textContent || "";
+    var bid = dv.getAttribute("data-bid");
+    if (bid && S.bById[bid]) return S.bById[bid];
+    var name = String(($("dsrName") || {}).textContent || "").trim();
     if (!name) return null;
-    for (var i = 0; i < S.buildings.length; i++) if (S.buildings[i].name === name) return S.buildings[i];
-    return null;
+    var named = S.buildings.filter(function (b) { return String(b.name || "").trim() === name; });
+    if (named.length === 1) return named[0];
+    if (!named.length) return null;
+    var addrEl = dv.querySelector("#dHero .hero-addr");
+    var addr = String((addrEl && addrEl.textContent) || "").trim();
+    if (!addr) return null;
+    var exact = named.filter(function (b) { return String(b.addr || "").trim() === addr; });
+    if (exact.length === 1) return exact[0];
+    var fuzzy = named.filter(function (b) { return b.addr && addressesMatch(addr, b.addr); });
+    return fuzzy.length === 1 ? fuzzy[0] : null;
   }
 
   function verifyMail(r) {
@@ -689,7 +705,7 @@
             '<button type="button" data-act="verify" title="' + (r.listing_email ? "Email " + esc(r.listing_email) : "No listing email — copies a draft") + '">✉ Verify</button>' +
             '<button type="button" data-act="confirm" title="Mark availability + rate confirmed with the listing broker today">✓ Confirmed</button>' +
             '<select data-act="status" title="Status">' +
-              ["active", "in-lease", "leased", "withdrawn"].map(function (st) { return '<option value="' + st + '"' + (r.status === st ? " selected" : "") + ">" + st + "</option>"; }).join("") +
+              ["active", "in-lease", "leased", "withdrawn", "stale"].map(function (st) { return '<option value="' + st + '"' + (r.status === st ? " selected" : "") + ">" + st + "</option>"; }).join("") +
             "</select>" +
             (r.as_of ? '<span class="msp-note">as of ' + esc(r.as_of) + "</span>" : "") +
           "</div></div>";
@@ -738,9 +754,11 @@
   }
   function watchDossier() {
     var dv = $("detailView"); if (!dv || dv._mspWatched) return; dv._mspWatched = true;
-    new MutationObserver(scheduleDossier).observe(dv, { attributes: true, attributeFilter: ["class"] });
+    new MutationObserver(scheduleDossier).observe(dv, { attributes: true, attributeFilter: ["class", "data-bid"] });
     var nm = $("dsrName");
     if (nm) new MutationObserver(scheduleDossier).observe(nm, { childList: true, characterData: true, subtree: true });
+    var hero = $("dHero"); // same-name buildings differ only by the address the hero shows
+    if (hero) new MutationObserver(scheduleDossier).observe(hero, { childList: true, subtree: true });
   }
 
   /* ---------------- glue ---------------- */

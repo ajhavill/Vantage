@@ -4,9 +4,11 @@
 // Actions (POST { token, action, ... }):
 //   list   — every tenancy from prospect_pipeline plus who is enrolled
 //   enroll — { tenancy_ids:[...], per_day? } start outreach for those tenancies.
-//            Picks one contact per company (lease decision-maker first) and
-//            spreads start dates so `per_day` people begin each weekday,
-//            instead of a few hundred first letters all falling due at once.
+//            Picks one contact per company (lease decision-maker first, among
+//            those the program can actually reach) and spreads start dates so
+//            `per_day` people begin each weekday, instead of a few hundred
+//            first letters all falling due at once. Someone whose outreach was
+//            stopped or ran to the end starts over from step 1.
 //   stop   — { enrollment_id } take someone out; their waiting touches are skipped
 //   warm   — { enrollment_id, reason, replied } mark warm; replied stops the sequence
 //   meeting— { enrollment_id, notes } log a meeting, stop the sequence, draft the follow-up
@@ -60,18 +62,29 @@ async function enroll(orgId, body) {
   const companyIds = Array.from(new Set(tenancies.map((t) => t.company_id)));
   if (!companyIds.length) return okJSON({ error: "None of those prospects were found." });
 
-  const [cr, er] = await Promise.all([
+  const [cr, er, tpl] = await Promise.all([
     sb.rest("prospect_contacts?org_id=eq." + orgId + "&company_id=in.(" + companyIds.join(",") + ")&select=id,company_id,full_name,is_lease_dm,work_email,mobile_phone,direct_phone,do_not_call,do_not_mail"),
-    sb.rest("prospect_enrollments?org_id=eq." + orgId + "&company_id=in.(" + companyIds.join(",") + ")&select=contact_id,company_id")
+    sb.rest("prospect_enrollments?org_id=eq." + orgId + "&company_id=in.(" + companyIds.join(",") + ")&select=id,contact_id,company_id,status"),
+    sb.rest("bd_templates?org_id=eq." + orgId + "&select=step,touch_type,subject,body,label,day_offset")
   ]);
   if (!er.ok) return okJSON({ error: er.status === 404 ? "Outreach isn't set up in the database yet (prospect-outreach.sql)." : "Couldn't read enrollments (" + er.status + ")." });
+  const steps = bd.stepsFrom(tpl.data || []);
+  if (!steps.length) return okJSON({ error: "The outreach program has no steps yet. Add them in the program builder first." });
+  // can the program reach this person at all (an email, a call or a letter)?
+  const reachable = (c) => !!bd.nextAllowedStep(0, steps, c);
   const byCompany = {};
   (cr.data || []).forEach((c) => { (byCompany[c.company_id] = byCompany[c.company_id] || []).push(c); });
-  const taken = {};
-  (er.data || []).forEach((e) => { taken[e.company_id] = true; });
+  // A company already in outreach is left alone, unless its outreach was
+  // stopped or ran to the end: then it can be started again.
+  const taken = {}, restart = {};
+  (er.data || []).forEach((e) => {
+    if (e.status === "stopped" || e.status === "complete") { if (!taken[e.company_id]) restart[e.company_id] = restart[e.company_id] || e; }
+    else { taken[e.company_id] = true; delete restart[e.company_id]; }
+  });
 
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-  const rows = [], skipped = [];
+  const rows = [], restarts = [], skipped = [];
+  let slot = 0;
   // keep the caller's order: the list is ranked, so the best prospects start first
   const byId = {}; tenancies.forEach((t) => { byId[t.id] = t; });
   ids.forEach((id) => {
@@ -80,12 +93,23 @@ async function enroll(orgId, body) {
     const name = (t.company && t.company.name) || "Unknown company";
     if (t.company && t.company.status === "do_not_contact") { skipped.push({ company: name, why: "marked do not contact" }); return; }
     if (taken[t.company_id]) { skipped.push({ company: name, why: "already in outreach" }); return; }
-    const c = bd.pickContact(byCompany[t.company_id]);
-    if (!c) { skipped.push({ company: name, why: "no contact on file" }); return; }
+    const old = restart[t.company_id];
+    if (old) {
+      const oc = (byCompany[t.company_id] || []).filter((x) => x.id === old.contact_id)[0];
+      if (!oc) { skipped.push({ company: name, why: "no contact on file" }); return; }
+      if (!reachable(oc)) { skipped.push({ company: name, why: "no way to reach them (no email, no phone they can be called on, and no mail)" }); return; }
+      taken[t.company_id] = true;
+      restarts.push({ id: old.id, tenancy_id: t.id, next_touch_date: startDate(today, slot++, perDay) });
+      return;
+    }
+    const people = byCompany[t.company_id] || [];
+    if (!people.length) { skipped.push({ company: name, why: "no contact on file" }); return; }
+    const c = bd.pickContact(people.filter(reachable));
+    if (!c) { skipped.push({ company: name, why: "no way to reach them (no email, no phone they can be called on, and no mail)" }); return; }
     taken[t.company_id] = true;
     rows.push({
       org_id: orgId, contact_id: c.id, company_id: t.company_id, tenancy_id: t.id,
-      status: "active", step: 0, next_touch_date: startDate(today, rows.length, perDay)
+      status: "active", step: 0, next_touch_date: startDate(today, slot++, perDay)
     });
   });
 
@@ -100,19 +124,38 @@ async function enroll(orgId, body) {
       method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ outreach_status: "in_program" })
     });
   }
-  return okJSON({ ok: true, enrolled: rows.length, skipped: skipped, last_start: rows.length ? rows[rows.length - 1].next_touch_date : null });
+  // Starting over: back to step 1 with a fresh start date. enrolled_at moves to
+  // now, so replies and touches from the earlier run don't count toward this one.
+  let restarted = 0;
+  for (const r of restarts) {
+    const u = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + r.id + "&status=in.(stopped,complete)", {
+      method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+      body: JSON.stringify({ status: "active", step: 0, next_touch_date: r.next_touch_date, completed_at: null, enrolled_at: new Date().toISOString(), tenancy_id: r.tenancy_id })
+    });
+    if (u.ok && Array.isArray(u.data) && u.data.length) {
+      restarted++;
+      await sb.rest("prospect_tenancies?org_id=eq." + orgId + "&id=eq." + r.tenancy_id, { method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ outreach_status: "in_program" }) });
+    }
+  }
+  const starts = rows.map((r) => r.next_touch_date).concat(restarts.map((r) => r.next_touch_date)).sort();
+  return okJSON({ ok: true, enrolled: rows.length + restarted, restarted: restarted, skipped: skipped, last_start: starts.length ? starts[starts.length - 1] : null });
 }
 
 async function stop(orgId, body) {
   const id = String(body.enrollment_id || "");
   if (!UUID.test(id)) return okJSON({ error: "Missing enrollment." });
   const r = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + id, {
-    method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ status: "stopped", next_touch_date: null })
+    method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify({ status: "stopped", next_touch_date: null })
   });
   if (!r.ok) return okJSON({ error: "Couldn't stop outreach (" + r.status + ")." });
-  await sb.rest("bd_queue?org_id=eq." + orgId + "&enrollment_id=eq." + id + "&status=eq.pending", {
+  // failed emails too, so nothing for them can still be sent from Today
+  await sb.rest("bd_queue?org_id=eq." + orgId + "&enrollment_id=eq." + id + "&status=in.(pending,failed)", {
     method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ status: "skipped" })
   });
+  const tid = Array.isArray(r.data) && r.data[0] && r.data[0].tenancy_id;
+  if (tid) {
+    await sb.rest("prospect_tenancies?org_id=eq." + orgId + "&id=eq." + tid, { method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ outreach_status: "stopped" }) });
+  }
   return okJSON({ ok: true });
 }
 
@@ -133,7 +176,7 @@ async function markWarm(orgId, body) {
     reason: String(body.reason || (replied ? "Replied" : "Marked warm")).slice(0, 200), pause: replied, source: "manual", key: (replied ? "replied:" : "warm:") + new Date().toISOString().slice(0, 10),
     touch: replied ? { type: "note", direction: "inbound", outcome: "replied", notes: String(body.reason || "") } : null
   });
-  return okJSON(out.ok ? { ok: true, queued: out.queued } : { error: out.error });
+  return okJSON(out.ok ? { ok: true, queued: out.queued, call: out.call } : { error: out.error });
 }
 
 // A meeting happened. The sequence stops, the meeting is logged, and a
@@ -265,11 +308,10 @@ async function enrich(orgId, body) {
 exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
-  const user = await sb.userFromToken(body.token);
+  // brokerFromToken refuses client logins and deactivated brokers
+  const user = await sb.brokerFromToken(body.token);
   if (!user) return { statusCode: 401, body: "unauthorized" };
-  const pr = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
-  const orgId = pr.data && pr.data[0] && pr.data[0].org_id;
-  if (!orgId) return { statusCode: 403, body: "no org" };
+  const orgId = user.org_id;
 
   const action = String(body.action || "list");
   if (action === "list") return list(orgId);

@@ -147,7 +147,12 @@
     if (window.__vantageDeals) { try { window.dispatchEvent(new CustomEvent("van:navigate", { detail: { view: "model", dealId: ctx.dealId } })); } catch (e) {} close(); }
     else { location.href = "deals.html?deal=" + encodeURIComponent(ctx.dealId) + "&model=1"; }
   }
-  function renderActions(actions) {
+  // The broker's own calendar date (YYYY-MM-DD), so "Friday" resolves in their time zone, not UTC.
+  function localToday() { var d = new Date(); return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
+  // dealId is the deal the actions were PROPOSED for (the context Van was asked
+  // about) — captured now, so a card confirmed after the broker has navigated to
+  // another deal still acts on the deal it was proposed for.
+  function renderActions(actions, dealId) {
     var m = $("vanMsgs"); if (!m) return;
     var wrap = document.createElement("div"); wrap.className = "van-acts";
     actions.forEach(function (a) {
@@ -155,20 +160,20 @@
       card.innerHTML = '<div class="van-act-l">' + esc(a.label || a.type) + '</div>' +
         '<div class="van-act-b"><button class="van-act-no">Dismiss</button><button class="van-act-yes">Confirm</button></div>';
       card.querySelector(".van-act-no").addEventListener("click", function () { card.className = "van-act dismissed"; card.innerHTML = '<div class="van-act-l">Dismissed</div>'; });
-      card.querySelector(".van-act-yes").addEventListener("click", function () { doAction(a, card); });
+      card.querySelector(".van-act-yes").addEventListener("click", function () { doAction(a, card, dealId); });
       wrap.appendChild(card);
     });
     m.appendChild(wrap); m.scrollTop = m.scrollHeight;
   }
-  async function doAction(a, card) {
+  async function doAction(a, card, dealId) {
     card.innerHTML = '<div class="van-act-l">Working…</div>';
     try {
       var client = getSB(); var s = client ? await client.auth.getSession() : null;
       var token = s && s.data && s.data.session ? s.data.session.access_token : null;
-      var res = await fetch("/.netlify/functions/deal-ai-act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: token, dealId: ctx.dealId || null, action: a }) });
+      var res = await fetch("/.netlify/functions/deal-ai-act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: token, dealId: dealId || null, action: a, today: localToday() }) });
       var data = await res.json().catch(function () { return null; });
       if (!data || data.error) { card.className = "van-act err"; card.innerHTML = '<div class="van-act-l">⚠️ ' + esc((data && data.error) || "Couldn't do that.") + '</div>'; }
-      else { card.className = "van-act done"; card.innerHTML = '<div class="van-act-l">✓ ' + esc(data.message || "Done.") + '</div>'; try { window.dispatchEvent(new CustomEvent("van:acted", { detail: { dealId: ctx.dealId } })); } catch (e) {} }
+      else { card.className = "van-act done"; card.innerHTML = '<div class="van-act-l">✓ ' + esc(data.message || "Done.") + '</div>'; try { window.dispatchEvent(new CustomEvent("van:acted", { detail: { dealId: dealId || null } })); } catch (e) {} }
     } catch (e) { card.className = "van-act err"; card.innerHTML = '<div class="van-act-l">⚠️ ' + esc((e && e.message) || "Failed.") + '</div>'; }
     var mm = $("vanMsgs"); if (mm) mm.scrollTop = mm.scrollHeight;
   }
@@ -186,10 +191,11 @@
       var client = getSB(); var s = client ? await client.auth.getSession() : null;
       var token = s && s.data && s.data.session ? s.data.session.access_token : null;
       if (!token) { if (thinking) thinking.remove(); push("assistant", "⚠️ Please sign in to Vantage first, then ask me again.", true); busy = false; if (sb) sb.disabled = false; return; }
+      var askedDealId = ctx.dealId || null;
       var ctrl = new AbortController(); var to = setTimeout(function () { ctrl.abort(); }, 45000);
       var res = await fetch(ENDPOINT, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token, dealId: ctx.dealId || null, question: text, history: history.slice(0, -1).slice(-6) }),
+        body: JSON.stringify({ token: token, dealId: askedDealId, question: text, today: localToday(), history: history.slice(0, -1).filter(function (h) { return h.content && String(h.content).trim(); }).slice(-6) }),
         signal: ctrl.signal
       });
       clearTimeout(to);
@@ -197,12 +203,14 @@
       if (thinking) thinking.remove();
       if (!data || data.error) { push("assistant", "⚠️ " + esc((data && data.error) || "Something went wrong. Please try again."), true); }
       else {
-        push("assistant", data.text || "(no response)"); history.push({ role: "assistant", content: data.text || "" });
+        push("assistant", data.text || "(no response)");
+        // never store an empty assistant turn — the API rejects it and every later question would fail
+        if (data.text && String(data.text).trim()) history.push({ role: "assistant", content: data.text });
         if (Array.isArray(data.actions) && data.actions.length) {
           var nav = data.actions.filter(function (a) { return a.type === "open_model"; });
           var mut = data.actions.filter(function (a) { return a.type !== "open_model"; });
           nav.forEach(vanOpenModel);
-          if (mut.length) renderActions(mut);
+          if (mut.length) renderActions(mut, askedDealId);
         }
       }
     } catch (e) {

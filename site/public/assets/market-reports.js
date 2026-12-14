@@ -189,11 +189,26 @@
    * NOTE: never select pdf_b64 here — that's the staged multi-MB upload. */
   var JOB_COLS = "id,filename,status,error,result,created_at";
   var POLL_MS = 3000;
+  // Stop waiting after 10 minutes: a job still 'queued' by then has died
+  // server-side (timeout, crash) and will never flip, so show it as failed
+  // instead of spinning forever. If it does finish later, a reload shows it.
+  var JOB_TIMEOUT_MS = 10 * 60 * 1000;
+  function expireStaleJobs(jobs) {
+    var now = Date.now();
+    (jobs || []).forEach(function (j) {
+      var t = new Date(j.created_at).getTime();
+      if (j.status === "queued" && isFinite(t) && now - t > JOB_TIMEOUT_MS) {
+        j.status = "error";
+        j.error = "The reader didn’t finish within 10 minutes, so it was stopped. Dismiss this and try again — a lighter PDF (or just the statistics pages) usually helps.";
+      }
+    });
+    return jobs || [];
+  }
 
   function loadJobs() {
     var sb = sbc(); if (!sb) return;
     q(sb.from("market_report_extracts").select(JOB_COLS).order("created_at", { ascending: false }))
-      .then(function (rows) { st.jobs = rows || []; render(); ensurePoller(); })
+      .then(function (rows) { st.jobs = expireStaleJobs(rows); render(); ensurePoller(); })
       .catch(function () { /* table missing → the import flow surfaces it */ });
   }
 
@@ -202,12 +217,23 @@
     if (!pending) { if (_jobsIv) { clearInterval(_jobsIv); _jobsIv = null; } return; }
     if (_jobsIv) return;
     _jobsIv = setInterval(function () {
+      // time out locally too, so a run of failed polls can't keep it spinning
+      var was = {}; st.jobs.forEach(function (j) { was[j.id] = j.status; });
+      expireStaleJobs(st.jobs);
+      var expired = st.jobs.filter(function (j) { return was[j.id] === "queued" && j.status !== "queued"; });
+      if (expired.length) {
+        expired.forEach(function (j) {
+          if (_imp && _imp.jobId === j.id && _imp.stage === "reading" && document.getElementById("mrOvl")) failSheet(j.error);
+        });
+        render(); ensurePoller();
+        if (!_jobsIv) return;
+      }
       var sb = sbc(); if (!sb) return;
       q(sb.from("market_report_extracts").select(JOB_COLS).order("created_at", { ascending: false }))
         .then(function (rows) {
           var prev = {}; st.jobs.forEach(function (j) { prev[j.id] = j.status; });
-          st.jobs = rows || [];
-          // a job the open sheet is watching just settled → drive the sheet
+          st.jobs = expireStaleJobs(rows);
+          // a job the open sheet is watching just settled (or timed out) → drive the sheet
           st.jobs.forEach(function (j) {
             if (prev[j.id] === "queued" && j.status !== "queued" &&
                 _imp && _imp.jobId === j.id && _imp.stage === "reading" && document.getElementById("mrOvl")) {
@@ -263,6 +289,9 @@
     }).join("");
   }
 
+  // a report that never said its period shows no period rather than a guessed "/MO"
+  function perLbl(p) { return p === "yr" ? "/YR" : p === "mo" ? "/MO" : ""; }
+
   // previous quarter's row from the same brokerage/market/product, for QoQ deltas
   function prevRow(r) {
     var py = r.quarter === 1 ? r.year - 1 : r.year, pq = r.quarter === 1 ? 4 : r.quarter - 1;
@@ -293,11 +322,12 @@
     var subs = Array.isArray(r.submarkets) ? r.submarkets : [];
     var tiles = "";
     if (r.avg_asking_rate != null) tiles += statTile("Avg asking rate",
-      "$" + Number(r.avg_asking_rate).toFixed(2) + " <small>/SF/" + (r.rate_period === "yr" ? "YR" : "MO") + (r.rate_basis ? " " + r.rate_basis : "") + "</small>",
-      p ? delta(r.avg_asking_rate, p.avg_asking_rate, function (d) { return "$" + d.toFixed(2); }, true) : "");
+      "$" + Number(r.avg_asking_rate).toFixed(2) + " <small>/SF" + perLbl(r.rate_period) + (r.rate_basis ? " " + r.rate_basis : "") + "</small>",
+      // only compare quarters stated in the same period (a $/mo vs $/yr change is meaningless)
+      p && (p.rate_period || "") === (r.rate_period || "") ? delta(r.avg_asking_rate, p.avg_asking_rate, function (d) { return "$" + d.toFixed(2); }, true) : "");
     if (r.class_a_rate != null) tiles += statTile("Class A rate",
-      "$" + Number(r.class_a_rate).toFixed(2) + " <small>/SF/" + (r.rate_period === "yr" ? "YR" : "MO") + "</small>",
-      p ? delta(r.class_a_rate, p.class_a_rate, function (d) { return "$" + d.toFixed(2); }, true) : "");
+      "$" + Number(r.class_a_rate).toFixed(2) + " <small>/SF" + perLbl(r.rate_period) + "</small>",
+      p && (p.rate_period || "") === (r.rate_period || "") ? delta(r.class_a_rate, p.class_a_rate, function (d) { return "$" + d.toFixed(2); }, true) : "");
     if (r.vacancy_pct != null) tiles += statTile("Vacancy", fmtPct(r.vacancy_pct),
       p ? delta(r.vacancy_pct, p.vacancy_pct, function (d) { return d.toFixed(1) + " pts"; }, false) : "");
     if (r.availability_pct != null) tiles += statTile("Availability", fmtPct(r.availability_pct),
@@ -635,9 +665,24 @@
       '<div class="mr-row"><button class="cmp-btn" onclick="mrCloseSheet()">Cancel</button><button class="cmp-btn primary" id="mrr_save">Save report</button></div>');
 
     document.querySelectorAll("[data-mr-rmsm]").forEach(function (b) {
-      b.addEventListener("click", function () { _imp.report.submarkets.splice(Number(this.getAttribute("data-mr-rmsm")), 1); review(); });
+      b.addEventListener("click", function () {
+        // keep what the broker already corrected above: the sheet is re-drawn from _imp.report
+        keepEdits();
+        _imp.report.submarkets.splice(Number(this.getAttribute("data-mr-rmsm")), 1); review();
+      });
     });
     document.getElementById("mrr_save").addEventListener("click", save);
+  }
+
+  function keepEdits() {
+    var r = _imp.report, g = function (id) { var el = document.getElementById(id); return el ? el.value : null; };
+    r.brokerage = toStr(g("mrr_brok")); r.market = toStr(g("mrr_mkt")); r.report_title = toStr(g("mrr_title"));
+    r.product_type = toStr(g("mrr_prod")); r.year = toInt(g("mrr_year")); r.quarter = toInt(g("mrr_q"));
+    r.avg_asking_rate = toNum(g("mrr_rate")); r.rate_period = toStr(g("mrr_per")); r.rate_basis = toStr(g("mrr_bas"));
+    r.class_a_rate = toNum(g("mrr_cla")); r.vacancy_pct = toNum(g("mrr_vac")); r.availability_pct = toNum(g("mrr_avail"));
+    r.net_absorption_sf = toInt(g("mrr_abs")); r.net_absorption_ytd_sf = toInt(g("mrr_absytd")); r.sublease_sf = toInt(g("mrr_sub"));
+    r.leasing_activity_sf = toInt(g("mrr_leas")); r.under_construction_sf = toInt(g("mrr_uc")); r.inventory_sf = toInt(g("mrr_inv"));
+    r.takeaways = String(g("mrr_takes") || "").split("\n").map(function (s) { return s.replace(/^[-•\s]+/, "").trim(); }).filter(Boolean);
   }
 
   function save() {

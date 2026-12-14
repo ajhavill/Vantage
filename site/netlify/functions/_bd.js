@@ -5,8 +5,10 @@
 // bd_templates rows: label, day_offset (ordering truth), touch_type, copy, and
 // an optional attachment. The engine works off a STEPS array built by
 // stepsFrom(rows); DEFAULT_STEPS (the original v2 10-step program) is the
-// fallback when an org has no rows. It carries TWO calls: Andrew's rule is at
-// most two cold calls per program; any further call comes from a warm signal.
+// reference program (tests, documentation). An org with no rows has NO program:
+// the engine drafts nothing rather than mailing placeholder text. It carries
+// TWO calls: Andrew's rule is at most two cold calls per program; any further
+// call comes from a warm signal.
 //
 // State contract (unchanged): HubSpot marketing_program_step = the POSITION of
 // the last COMPLETED step (1-based, empty/0 = not started); next_touch_date is
@@ -29,9 +31,18 @@ var DEFAULT_STEPS = [
 // Build the ordered steps array from bd_templates rows. day_offset is the
 // ordering truth (display `step` may lag after builder edits); rows without a
 // day_offset sort by their legacy step number after all dated rows.
+// An email step with no body (what "+ Add step" leaves behind) is not a step
+// yet: it is left out instead of mailing the prospect its label. No rows at all
+// means no program: [] (the engine then drafts nothing).
+// A row's collateral comes from attachment_path, or from the asset it points at
+// (asset_id -> bd_assets.file_path, read as the embedded `asset`).
 function stepsFrom(rows) {
-  var list = (rows || []).slice().filter(function (r) { return r && (r.body != null || r.label); });
-  if (!list.length) return DEFAULT_STEPS;
+  var list = (rows || []).slice().filter(function (r) {
+    if (!r || !(r.body != null || r.label)) return false;
+    var type = ["email", "call", "mail"].indexOf(r.touch_type) >= 0 ? r.touch_type : "email";
+    return type !== "email" || !!String(r.body || "").trim();
+  });
+  if (!list.length) return [];
   list.sort(function (a, b) {
     var da = a.day_offset != null ? a.day_offset : 1000 + (a.step || 0);
     var db = b.day_offset != null ? b.day_offset : 1000 + (b.step || 0);
@@ -46,9 +57,46 @@ function stepsFrom(rows) {
       label: r.label || ("Step " + (i + 1)),
       subject: r.subject || null,
       body: r.body || r.label || "",
-      attachment_path: r.attachment_path || null
+      attachment_path: r.attachment_path || (r.asset && r.asset.file_path) || null
     };
   });
+}
+
+// Is this email draft only a placeholder (no body, or the step's label standing
+// in for one)? Such a draft is never sent.
+function isPlaceholderEmail(row) {
+  var body = String((row && row.body) || "").trim();
+  if (!body) return true;
+  var label = String((row && row.step_label) || "").replace(/^Step \d+\/\d+ — /, "").trim();
+  return !!label && body === label;
+}
+
+// Where a person stands is recorded as a POSITION, and builder edits move
+// positions: a step added earlier in the program would re-send the email they
+// just got; a step removed would skip one. So each drafted program touch also
+// carries its place in the CALENDAR in its dedup key ("...|d15.0" = the first
+// step on day 15). doneFromKey(key, steps) turns the last completed touch back
+// into "how many steps of the CURRENT program are behind them": every step on an
+// earlier day, plus the same-day steps up to the one completed. null when the
+// key predates this (the stored position is used then).
+function calendarTag(steps, i) {
+  var d = steps[i].day_offset, k = 0;
+  for (var j = 0; j < i; j++) if (steps[j].day_offset === d) k++;
+  return "d" + d + "." + k;
+}
+function doneFromKey(key, steps) {
+  var m = /\|d(-?\d+)\.(\d+)$/.exec(String(key || ""));
+  if (!m || !steps || !steps.length) return null;
+  var d = parseInt(m[1], 10), k = parseInt(m[2], 10), before = 0, same = 0;
+  steps.forEach(function (s) { if (s.day_offset < d) before++; else if (s.day_offset === d) same++; });
+  return before + Math.min(k + 1, same);
+}
+
+// The next touch never lands on a weekend: Saturday and Sunday roll to Monday,
+// the same as start dates.
+function weekday(d) {
+  var day = d.getUTCDay();
+  return day === 6 ? addDays(d, 2) : day === 0 ? addDays(d, 1) : d;
 }
 
 // Program states that PAUSE the cadence (matched loosely so we never depend on
@@ -81,7 +129,8 @@ function addDays(d, n) { return new Date(d.getTime() + n * 86400000); }
 // ({id, properties:{...}}), steps = stepsFrom(bd_templates rows), today = Date
 // at UTC midnight. Returns { rows: [...], skipped: [{id, why}] }.
 function planTouches(contacts, steps, today) {
-  steps = steps && steps.length ? steps : DEFAULT_STEPS;
+  steps = steps || DEFAULT_STEPS;
+  if (!steps.length) return { rows: [], skipped: (contacts || []).map(function (c) { return { id: c && c.id, why: "the program has no steps" }; }) };
   var last = steps.length;
   var rows = [], skipped = [];
   (contacts || []).forEach(function (c) {
@@ -147,7 +196,7 @@ function advance(pos, steps, today) {
   return {
     step: s,
     done: false,
-    next_touch_date: iso(addDays(today, gap)),
+    next_touch_date: iso(weekday(addDays(today, gap))),
     next_touch_type: next.type.charAt(0).toUpperCase() + next.type.slice(1) // Call / Email / Mail
   };
 }
@@ -185,10 +234,14 @@ function nextAllowedStep(done, steps, contact) {
 //     tenancy:{suite, building:{address,city,submarket}} }
 // Returns { rows, skipped:[{id,why}], complete:[enrollment ids] } — `complete`
 // are people with no deliverable step left, for the caller to close out.
+// e.last_key (optional) is the dedup key of their last completed program touch;
+// when it carries a calendar tag, it decides where they stand (doneFromKey).
 function planProspectTouches(enrollments, steps, today) {
-  steps = steps && steps.length ? steps : DEFAULT_STEPS;
+  steps = steps || DEFAULT_STEPS;
   var last = steps.length;
   var rows = [], skipped = [], complete = [];
+  // no program: draft nothing and close nobody out
+  if (!last) return { rows: rows, skipped: (enrollments || []).map(function (e) { return { id: e && e.id, why: "the program has no steps" }; }), complete: complete };
   (enrollments || []).forEach(function (e) {
     if (!e || !e.id) return;
     var c = e.contact || {};
@@ -200,7 +253,8 @@ function planProspectTouches(enrollments, steps, today) {
     var due = toDate(e.next_touch_date);
     if (!due || due.getTime() > today.getTime()) { skipped.push({ id: e.id, why: "not due" }); return; }
 
-    var done = parseInt(e.step, 10);
+    var done = doneFromKey(e.last_key, steps);
+    if (done == null) done = parseInt(e.step, 10);
     if (!isFinite(done) || done < 0) done = 0;
     var step = done >= last ? null : nextAllowedStep(done, steps, c);
     if (!step) { complete.push(e.id); return; }
@@ -244,7 +298,10 @@ function planProspectTouches(enrollments, steps, today) {
       attachment_path: step.attachment_path || null,
       mail_address: mailTo,
       status: "pending",
-      dedup_key: "p:" + e.contact_id + "|" + step.pos + "|" + iso(due)
+      // a restarted enrollment (new enrolled_at) never collides with the drafts
+      // of its earlier run, which would silently block it forever
+      dedup_key: "p:" + e.contact_id + "|" + step.pos + "|" + iso(due) + (isFinite(Date.parse(e.enrolled_at)) ? "|r" + Date.parse(e.enrolled_at).toString(36) : "") +
+        "|" + calendarTag(steps, step.pos - 1)
     });
   });
   return { rows: rows, skipped: skipped, complete: complete };
@@ -331,6 +388,6 @@ function pickContact(contacts) {
   return list[0];
 }
 
-module.exports = { DEFAULT_STEPS: DEFAULT_STEPS, stepsFrom: stepsFrom, isPaused: isPaused, mergeTemplate: mergeTemplate, planTouches: planTouches, advance: advance, toDate: toDate, iso: iso, addDays: addDays,
+module.exports = { DEFAULT_STEPS: DEFAULT_STEPS, stepsFrom: stepsFrom, isPlaceholderEmail: isPlaceholderEmail, doneFromKey: doneFromKey, weekday: weekday, isPaused: isPaused, mergeTemplate: mergeTemplate, planTouches: planTouches, advance: advance, toDate: toDate, iso: iso, addDays: addDays,
   stepBlocked: stepBlocked, nextAllowedStep: nextAllowedStep, planProspectTouches: planProspectTouches, pickContact: pickContact,
   mailAddress: mailAddress, plainCompanyName: plainCompanyName, newsMatches: newsMatches, parseRss: parseRss, titleRank: titleRank };

@@ -96,6 +96,8 @@ exports.handler = async (event) => {
     if (!body.passcode || !safeEq(hashPass(body.passcode, deal.salt), deal.passcode_hash)) {
       return json(401, { error: "Incorrect passcode." });
     }
+    // a dead deal goes dark on its passcode link too, as it does on the portal
+    if (deal.stage === "dead") return json(404, { error: "Link not found." });
   }
 
   const id = deal.id;
@@ -122,7 +124,7 @@ exports.handler = async (event) => {
     const dr = await sb.rest("documents?proposal_id=in.(" + ids.join(",") + ")&client_visible=eq.true" +
       "&select=id,proposal_id,filename,storage_path&order=created_at");
     const docRows = dr.data || [];
-    const urls = await Promise.all(docRows.map((doc) => signUrl(doc.storage_path, 600)));   // 10-min links, signed in parallel
+    const urls = await Promise.all(docRows.map((doc) => signUrl(doc.storage_path, 86400)));   // day-long links, signed in parallel
     docRows.forEach((doc, i) => {
       if (urls[i]) documents.push({ id: doc.id, proposal_id: doc.proposal_id, filename: doc.filename, url: urls[i] });
     });
@@ -132,7 +134,7 @@ exports.handler = async (event) => {
   const ldr = await sb.rest("documents?deal_id=eq." + id + "&proposal_id=is.null&client_visible=eq.true" +
     "&select=id,proposal_id,filename,storage_path&order=created_at");
   const leaseRows = ldr.data || [];
-  const leaseUrls = await Promise.all(leaseRows.map((doc) => signUrl(doc.storage_path, 600)));
+  const leaseUrls = await Promise.all(leaseRows.map((doc) => signUrl(doc.storage_path, 86400)));
   leaseRows.forEach((doc, i) => {
     if (leaseUrls[i]) documents.push({ id: doc.id, proposal_id: null, filename: doc.filename, url: leaseUrls[i] });
   });

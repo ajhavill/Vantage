@@ -478,12 +478,28 @@
     });
   }
 
+  // A function can answer with plain text (a 401 "unauthorized", a 502 from
+  // Netlify): turn that into { error } instead of a JSON parse failure.
+  function jsonOrError(r) {
+    return r.text().then(function (txt) {
+      var d = null; try { d = txt ? JSON.parse(txt) : null; } catch (e) { d = null; }
+      if (d && typeof d === "object") return d;
+      if (r.status === 401) return { error: "You're signed out — sign in again and retry." };
+      return { error: (txt ? String(txt).slice(0, 160) : "No answer") + " (HTTP " + r.status + ")" };
+    });
+  }
+
   function act(id, action, extra, btnEl) {
+    var label = btnEl ? btnEl.textContent : null;
     if (btnEl) { btnEl.disabled = true; btnEl.textContent = "…"; }
     token(function (t) {
-      if (!t) return;
+      if (!t) {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = label; }
+        alert("You're signed out — sign in again and retry.");
+        return;
+      }
       fetch("/.netlify/functions/bd-queue-act", { method: "POST", body: JSON.stringify(Object.assign({ token: t, id: id, action: action }, extra || {})) })
-        .then(function (r) { return r.json(); })
+        .then(jsonOrError)
         .then(function (d) {
           if (d && d.error) { alert(d.error); load(); return; }
           S.editing = null; load();
@@ -493,29 +509,33 @@
   }
 
   function runNow(btnEl) {
+    var label = btnEl.textContent;
     btnEl.disabled = true; btnEl.textContent = "Running…";
     token(function (t) {
-      if (!t) { btnEl.disabled = false; btnEl.textContent = "▶ Run engine now"; return; }
+      if (!t) { btnEl.disabled = false; btnEl.textContent = label; alert("You're signed out — sign in again and retry."); return; }
       fetch("/.netlify/functions/bd-cadence", { method: "POST", body: JSON.stringify({ token: t, run: "now" }) })
-        .then(function (r) { return r.json(); })
+        .then(jsonOrError)
         .then(function (d) { if (d && d.error) alert(d.error); load(); })
         .catch(function () { load(); })
-        .finally(function () { btnEl.disabled = false; btnEl.textContent = "▶ Run engine now"; });
+        .finally(function () { btnEl.disabled = false; btnEl.textContent = label; });
     });
   }
 
   function sendAll(btnEl) {
     if (!confirm("Send every drafted program email now?\n\nNotes on the news and meeting follow-ups are left for you to review one at a time.")) return;
     btnEl.disabled = true; btnEl.textContent = "Sending…";
-    var failures = 0;
+    var failures = 0, started = null, tried = [];
     function pass() {
       token(function (t) {
-        if (!t) { load(); return; }
-        fetch("/.netlify/functions/bd-queue-act", { method: "POST", body: JSON.stringify({ token: t, action: "send_all" }) })
-          .then(function (r) { return r.json(); })
+        if (!t) { alert("You're signed out — sign in again and retry."); load(); return; }
+        fetch("/.netlify/functions/bd-queue-act", { method: "POST", body: JSON.stringify({ token: t, action: "send_all", started: started, tried: tried }) })
+          .then(jsonOrError)
           .then(function (d) {
             if (d && d.error) { alert(d.error); load(); return; }
+            // emails that failed earlier are retried once per Approve-all, not in a loop
+            if (d && d.started) started = d.started;
             failures += (d && d.failed && d.failed.length) || 0;
+            ((d && d.failed) || []).forEach(function (f) { tried.push(f.id); });
             if (d && d.remaining > 0) { pass(); return; }
             if (failures) alert(failures + " email" + (failures === 1 ? "" : "s") + " failed to send — they're still in the list below, marked with the reason. Open one to retry.");
             load();
@@ -665,7 +685,7 @@
     token(function (t) {
       if (!t) { S.programErr = "signin"; render(); return; }
       fetch("/.netlify/functions/bd-program", { method: "POST", body: JSON.stringify({ token: t }) })
-        .then(function (r) { return r.json(); })
+        .then(jsonOrError)
         .then(function (d) { S.program = d; S.programErr = d && d.error ? d.error : null; render(); })
         .catch(function (e) { S.programErr = String(e.message || e); render(); });
     });
@@ -955,7 +975,10 @@
     if (!files.length) return;
     if (dirPhotos.length + files.length > 4) { alert("Four photos per scan — that's plenty for one board. Run a second scan for the rest."); return; }
     files.forEach(function (f) {
-      if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(f.type)) { alert(f.name + " isn't a photo. Use a JPEG, PNG, or WebP."); return; }
+      // HEIC (iPhone's default) can't be read by the scan: ask for a JPEG instead
+      // of sending it mislabelled as one
+      if (/^image\/(heic|heif)$/i.test(f.type) || /\.(heic|heif)$/i.test(f.name || "")) { alert(f.name + " is an iPhone HEIC photo, which the scan can't read. Export it as a JPEG (or set the iPhone camera to \u201cMost Compatible\u201d) and add it again."); return; }
+      if (!/^image\/(jpeg|png|webp)$/i.test(f.type)) { alert(f.name + " isn't a photo. Use a JPEG, PNG, or WebP."); return; }
       if (f.size > 8 * 1024 * 1024) { alert(f.name + " is over 8 MB — retake it at a lower resolution."); return; }
       var rd = new FileReader();
       rd.onload = function () {
@@ -963,7 +986,7 @@
         var comma = s.indexOf(",");
         dirPhotos.push({
           name: f.name,
-          media_type: /^image\/(jpeg|png|webp)$/i.test(f.type) ? f.type.toLowerCase() : "image/jpeg",
+          media_type: f.type.toLowerCase(),
           data: comma >= 0 ? s.slice(comma + 1) : s,
           url: s
         });
@@ -1000,6 +1023,23 @@
         dirPhotos = [];
         ["bdcScanName", "bdcScanAddr", "bdcScanSub", "bdcScanNote", "bdcScanBldg"].forEach(function (i) { if ($(i)) $(i).value = ""; });
         S.scanBusy = false; S.scanId = id;
+        loadScans(true);
+        startPoll();
+      });
+    });
+  }
+
+  // Start a stuck scan again. Its photos are still on the row unless the run
+  // got far enough to clear them; then the background run says so on the row.
+  function retryScan(id, btn) {
+    var sb = getSB(); if (!sb) return;
+    if (btn) { btn.disabled = true; btn.textContent = "Retrying…"; }
+    sb.from("bd_directory_scans").update({ status: "queued", error: null }).eq("id", id).in("status", ["queued", "running"]).then(function (r) {
+      if (r.error) { alert("Couldn't retry: " + sbErr(r.error)); loadScans(true); return; }
+      token(function (t) {
+        if (!t) { alert("You're signed out — sign in again and retry."); loadScans(true); return; }
+        fetch("/.netlify/functions/bd-directory-scan-background", { method: "POST", body: JSON.stringify({ token: t, jobId: id }) })
+          .catch(function () { /* the row's status is the source of truth */ });
         loadScans(true);
         startPoll();
       });
@@ -1296,7 +1336,7 @@
   window.__bdAssetDelete = assetDelete; window.__bdAssetUpload = assetUpload; window.__bdAssetOpen = assetOpen;
   window.__bdAddPhotos = addPhotos; window.__bdRemovePhoto = removePhoto;
   window.__bdStartScan = startScan; window.__bdSelScan = selScan;
-  window.__bdSaveScan = saveScan; window.__bdDeleteScan = deleteScan;
+  window.__bdSaveScan = saveScan; window.__bdDeleteScan = deleteScan; window.__bdRetryScan = retryScan;
   window.__bdToggleRow = toggleRow;
   window.__bdRowEdit = function (i) { S.scanOpenRow = S.scanOpenRow === i ? null : i; render(); };
   window.__bdRowSave = rowSave; window.__bdRowDrop = rowDrop;
@@ -1420,7 +1460,11 @@
 
   function statsHtml(d) {
     var q = d.queue || [];
-    var late = q.filter(function (x) { return overdue(x.due_date); }).length;
+    // the list itself is capped at 100 rows; the totals come from the server
+    var waiting = d.queue_total != null ? d.queue_total : q.length;
+    var late = d.queue_by_due
+      ? Object.keys(d.queue_by_due).reduce(function (n, k) { return n + (overdue(k) ? d.queue_by_due[k] : 0); }, 0)
+      : q.filter(function (x) { return overdue(x.due_date); }).length;
     var f = programSource(d);
     var total = (f.options || []).reduce(function (a, o) { return a + (o.count || 0); }, 0);
     var weekAgo = Date.now() - 7 * 86400000;
@@ -1431,7 +1475,7 @@
       return '<div class="bdc-stat"><small>' + label + "</small><strong>" + value + '</strong><span' + (warn ? ' class="warn"' : "") + ">" + sub + "</span></div>";
     }
     return '<div class="bdc-stats">' +
-      stat("Waiting on you", q.length, late ? late + " overdue" : "none overdue", !!late) +
+      stat("Waiting on you", waiting + (waiting > q.length ? ' <span class="bdc-mut" style="font-size:12px">(first ' + q.length + " shown)</span>" : ""), late ? late + " overdue" : "none overdue", !!late) +
       stat("People in your program", f.connected ? total : "–", f.connected ? (f.dueNow || 0) + " due a touch" : "no prospects loaded yet", !f.connected) +
       stat("Touches in the last 7 days", done + (done === acts.length && acts.length >= 20 ? "+" : ""), "sent or completed") +
       stat("Drafts last prepared", cad ? ago(cad.ran_at) : "never", cad ? (cad.ok ? "engine ran normally" : "engine failed") : "engine hasn't run", !!cad && !cad.ok) +
@@ -1464,6 +1508,8 @@
       body = '<div class="bdc-row-body"><div class="bdc-prev">' +
         (q.signal_note ? '<span class="sj">Why now: ' + esc(q.signal_note) + "</span>" : "") +
         (q.mail_address ? '<span class="sj">Mail to: ' + esc(q.mail_address.replace(/\n/g, ", ")) + "</span>" : "") +
+        (q.attachment_path ? '<span class="sj">' + (q.touch_type === "email" ? "Collateral for this step (not attached to the email): " : "Enclose: ") +
+          '<a href="#" onclick="__bdAssetOpen(\'' + esc(q.attachment_path) + "');return false\">" + esc(attachmentName(q.attachment_path)) + "</a></span>" : "") +
         (q.subject ? '<span class="sj">' + esc(q.subject) + "</span>" : "") +
         (esc(q.body || "") || '<span class="bdc-mut">No draft text for this touch.</span>') + "</div>" +
         '<div class="bdc-item-act">' +
@@ -1572,6 +1618,7 @@
    * ("PRINT + MAIL: brochure…") appear on the pull sheet only. */
   function pEsc(s) { return esc(s == null ? "" : s); }
   function mailRows() { return ((S.data && S.data.queue) || []).filter(function (q) { return q.touch_type === "mail"; }); }
+  function attachmentName(path) { return String(path || "").split("/").pop() || "file"; }
   function isInstruction(q) { return /^\s*(print|mail)\b/i.test(q.body || ""); }
   function printBatch() {
     var rows = mailRows();
@@ -1583,7 +1630,8 @@
       rows.map(function (q) {
         return '<tr><td class="bx">☐</td><td><b>' + pEsc(q.contact_name) + "</b><br>" + pEsc(q.company_name) + "</td><td>" +
           (q.mail_address ? pEsc(q.mail_address).replace(/\n/g, "<br>") : "<i>No address on file</i>") + "</td><td>" +
-          pEsc(String(q.step_label || "").replace(/^Step \d+\/\d+ — /, "")) + (isInstruction(q) ? '<div class="sm">' + pEsc(q.body) + "</div>" : "") + "</td></tr>";
+          pEsc(String(q.step_label || "").replace(/^Step \d+\/\d+ — /, "")) +
+          (q.attachment_path ? '<div class="sm">Enclose: ' + pEsc(attachmentName(q.attachment_path)) + "</div>" : "") + (isInstruction(q) ? '<div class="sm">' + pEsc(q.body) + "</div>" : "") + "</td></tr>";
       }).join("") + "</tbody></table></section>";
     var letters = rows.filter(function (q) { return !isInstruction(q) && q.body; }).map(function (q) {
       return '<section class="pg letter"><p>' + pEsc(today) + '</p><p class="addr">' + pEsc(q.mail_address || (q.contact_name + "\n" + (q.company_name || ""))).replace(/\n/g, "<br>") +
@@ -1623,7 +1671,7 @@
       (function next(i) {
         if (i >= ids.length) { S.printed = null; load(); return; }
         fetch("/.netlify/functions/bd-queue-act", { method: "POST", body: JSON.stringify({ token: t, action: "done_many", ids: ids.slice(i, i + 10) }) })
-          .then(function (r) { return r.json(); })
+          .then(jsonOrError)
           .then(function (d) { if (d && d.error) { alert(d.error); S.printed = null; load(); return; } next(i + 10); })
           .catch(function () { alert("Some letters may not have been marked. Check the list and mark any that are left."); S.printed = null; load(); });
       })(0);
@@ -1642,7 +1690,7 @@
     var label = btn.textContent; btn.disabled = true; btn.textContent = "Checking…";
     token(function (t) {
       fetch("/.netlify/functions/" + fn, { method: "POST", body: JSON.stringify({ token: t, run: "now" }) })
-        .then(function (r) { return r.json(); })
+        .then(jsonOrError)
         .then(function (d) {
           btn.disabled = false; btn.textContent = label;
           var c = (d && d.counts) || {};
@@ -1671,13 +1719,13 @@
     token(function (t) {
       if (!t) { S.pl.loading = false; S.pl.err = "Sign in to see prospects."; render(); return; }
       fetch("/.netlify/functions/bd-prospects", { method: "POST", body: JSON.stringify({ token: t, action: "list" }) })
-        .then(function (r) { return r.json(); })
+        .then(jsonOrError)
         .then(function (d) {
           S.pl.loading = false;
           S.pl.rows = (d && d.rows) || [];
           S.pl.missing = !!(d && d.missing);
           S.pl.outreachReady = !d || d.outreach_ready !== false;
-          S.pl.err = d && d.ok === false && !d.missing ? (d.error || "Couldn't load prospects.") : null;
+          S.pl.err = d && (d.ok === false || (d.error && !d.rows)) && !d.missing ? (d.error || "Couldn't load prospects.") : null;
           S.pl.enr = {};
           ((d && d.enrollments) || []).forEach(function (e) { S.pl.enr[e.company_id] = e; });
           S.pl.sel = {};
@@ -1728,6 +1776,10 @@
           '<a href="#" onclick="__bdPlMeeting(\'' + e.id + "');return false\">Meeting held</a>" +
           '<a href="#" onclick="__bdPlStop(\'' + e.id + "');return false\">Stop</a></div>" : "") +
         (e.status === "responded" ? '<div class="bdc-placts"><a href="#" onclick="__bdPlMeeting(\'' + e.id + "');return false\">Meeting held</a></div>" : "") +
+        // finished or stopped people can still write back or meet, and can be put back in
+        (e.status === "complete" || e.status === "stopped" ? '<div class="bdc-placts"><a href="#" onclick="__bdPlWarm(\'' + e.id + "',true);return false\">Replied</a>" +
+          '<a href="#" onclick="__bdPlMeeting(\'' + e.id + "');return false\">Meeting held</a>" +
+          '<a href="#" onclick="__bdPlRestart(\'' + r.tenancy_id + "');return false\">Restart outreach</a></div>" : "") +
         (e.status === "meeting" ? '<div class="bdc-placts"><a href="#" data-c="' + esc(r.company) + '" onclick="__bdPlDeal(this.dataset.c);return false">Open a deal</a></div>' : "");
     }
     if (st === "nocontact") return '<span class="bdc-chip warn">No contact</span>';
@@ -1804,7 +1856,7 @@
     if (btn) { btn.disabled = true; btn.textContent = "Starting…"; }
     token(function (t) {
       fetch("/.netlify/functions/bd-prospects", { method: "POST", body: JSON.stringify({ token: t, action: "enroll", tenancy_ids: ids }) })
-        .then(function (r) { return r.json(); })
+        .then(jsonOrError)
         .then(function (d) {
           if (d && d.error) { S.pl.msg = esc(d.error); render(); return; }
           var sk = (d && d.skipped) || [];
@@ -1816,10 +1868,20 @@
         .catch(function (e) { S.pl.msg = "Couldn’t start outreach: " + esc(String(e.message || e)); render(); });
     });
   }
+  // Put a finished or stopped prospect back at the start of the program.
+  function plRestart(tenancyId) {
+    if (!confirm("Restart outreach for this prospect from step 1?")) return;
+    plPost({ action: "enroll", tenancy_ids: [tenancyId] }, function (d) {
+      var sk = (d && d.skipped) || [];
+      S.pl.msg = d && d.error ? esc(d.error) : (d && d.enrolled ? "<b>Outreach restarted.</b>" + (d.last_start ? " The first touch is due " + esc(fmtDate(d.last_start)) + "." : "")
+        : "Not restarted" + (sk[0] ? ": " + esc(sk[0].why) : "") + ".");
+      S.pl.rows = null; loadPlist(true);
+    });
+  }
   function plStop(id) {
     token(function (t) {
       fetch("/.netlify/functions/bd-prospects", { method: "POST", body: JSON.stringify({ token: t, action: "stop", enrollment_id: id }) })
-        .then(function (r) { return r.json(); })
+        .then(jsonOrError)
         .then(function (d) { S.pl.msg = d && d.error ? esc(d.error) : "Outreach stopped. Any touches waiting for that person were skipped."; S.pl.rows = null; loadPlist(true); })
         .catch(function (e) { S.pl.msg = "Couldn’t stop outreach: " + esc(String(e.message || e)); render(); });
     });
@@ -1828,7 +1890,7 @@
   function plPost(payload, done) {
     token(function (t) {
       fetch("/.netlify/functions/bd-prospects", { method: "POST", body: JSON.stringify(Object.assign({ token: t }, payload)) })
-        .then(function (r) { return r.json(); })
+        .then(jsonOrError)
         .then(done)
         .catch(function (e) { S.pl.msg = "That didn’t go through: " + esc(String(e.message || e)); render(); });
     });
@@ -1837,7 +1899,10 @@
     var reason = window.prompt(replied ? "What did they say? (shown on your call list)" : "Why are they warm? (shown on your call list)", replied ? "Replied" : "");
     if (reason === null) return;
     plPost({ action: "warm", enrollment_id: id, replied: !!replied, reason: reason }, function (d) {
-      S.pl.msg = d && d.error ? esc(d.error) : (replied ? "Marked as replied. Their sequence is stopped" : "Marked warm") + (d && d.queued ? " and a call is on Today." : ". No new call was added: there’s no phone number on file, or one is already on Today.");
+      S.pl.msg = d && d.error ? esc(d.error) : (replied ? "Marked as replied. Their sequence is stopped" : "Marked warm") + (d && d.queued ? " and a call is on Today." :
+        d && d.call === "no_phone" ? ". No call was added: there’s no phone number on file (or they’re marked do not call)." :
+        d && d.call === "already_today" ? ". No new call was added: a warm call for them was already added today — the reason above is saved on their record." :
+        ". No new call was added.");
       S.pl.rows = null; loadPlist(true);
     });
   }
@@ -1944,7 +2009,7 @@
   window.__bdPlSel = function (id, on) { S.pl.sel[id] = !!on; render(); };
   window.__bdPlAll = function (on) { plAllTargets(plVisible().slice(0, 200)).forEach(function (r) { S.pl.sel[r.tenancy_id] = !!on; }); render(); };
   window.__bdPlEnroll = plEnroll;
-  window.__bdPlStop = plStop;
+  window.__bdPlStop = plStop; window.__bdPlRestart = plRestart;
 
   /* ---------------- render: newsletter (issue portal) ---------------- */
   function clipHtml(c) {
@@ -2427,7 +2492,19 @@
       "</td></tr>";
   }
 
+  // A scan that has sat queued or running for 20 minutes isn't coming back on
+  // its own (the background run timed out or never started).
+  function scanStuck(scan) {
+    var t = Date.parse(scan.updated_at || scan.created_at || "");
+    return (scan.status === "queued" || scan.status === "running") && isFinite(t) && Date.now() - t > 20 * 60000;
+  }
   function scanPanelHtml(scan) {
+    if (scanStuck(scan)) {
+      return '<div class="bdc-card"><h3>This scan looks stuck</h3><div class="bdc-empty">It has been ' + (scan.status === "queued" ? "waiting to start" : "running") +
+        " for more than 20 minutes, so it isn’t going to finish on its own. Retry it, or delete it and start a new scan.</div>" +
+        '<div class="bdc-item-act"><button class="bdc-btn pri" onclick="__bdRetryScan(\'' + scan.id + "',this)\">Retry</button>" +
+        '<button class="bdc-btn dngr" onclick="__bdDeleteScan(\'' + scan.id + "')\">Delete scan</button></div></div>";
+    }
     if (scan.status === "queued" || scan.status === "running") {
       return '<div class="bdc-card"><h3>Reading the board</h3><div class="bdc-empty">' +
         (scan.status === "queued" ? "Queued — the scan starts in a moment." : "Claude is reading the names and researching each company on the web. A full board takes a few minutes; you can leave this page and come back.") +

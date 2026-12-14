@@ -12,10 +12,13 @@ const { configured, rest, userFromToken } = require("./_sb");
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); }
 
+// The link in a client email uses the site's own address (Netlify's URL), not a
+// request header anyone can set; the header is only a fallback for local runs.
 function siteUrl(event) {
+  if (process.env.URL) return process.env.URL.replace(/\/+$/, "");
   const h = event.headers || {};
-  const host = h["x-forwarded-host"] || h.host || "";
-  return host ? ("https://" + host) : (process.env.URL || "");
+  const host = h.host || "";
+  return host ? ("https://" + host) : "";
 }
 
 exports.handler = async (event) => {

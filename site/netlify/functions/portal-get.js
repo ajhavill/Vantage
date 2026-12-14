@@ -75,6 +75,15 @@ async function companyPayload(orgId, hsCompanyId, clientName) {
       (Array.isArray(rr.data) ? rr.data : []).forEach((r) => { finalByProposal[r.proposal_id] = true; });
     }
 
+    // A tour saved against a building has no label of its own; name it after the
+    // building so the portal doesn't just say "Tour".
+    const tourPropIds = [...new Set((Array.isArray(tours.data) ? tours.data : []).filter((t) => !t.label && t.property_id).map((t) => t.property_id))];
+    if (tourPropIds.length) {
+      const tp = await sb.rest("deal_properties?id=in.(" + csv(tourPropIds) + ")&client_visible=eq.true&select=id,name");
+      const nameById = {}; (Array.isArray(tp.data) ? tp.data : []).forEach((p) => { nameById[p.id] = p.name; });
+      tours.data.forEach((t) => { if (!t.label && nameById[t.property_id]) t.label = nameById[t.property_id]; });
+    }
+
     const now = Date.now();
     out.deals = deals.map((d) => {
       const dTours = toursBy[d.id] || [];
@@ -108,7 +117,7 @@ async function companyPayload(orgId, hsCompanyId, clientName) {
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 50);
     // Sign in PARALLEL — serial signing of up to 50 docs × up to 5 companies could
     // blow Netlify's 10s function limit precisely for the most active clients.
-    const signed = await Promise.all(docRows.map((doc) => signUrl(doc.storage_path, 1800)));  // 30-min links; refresh for new
+    const signed = await Promise.all(docRows.map((doc) => signUrl(doc.storage_path, 86400)));  // day-long links: a client may leave the page open
     docRows.forEach((doc, i) => {
       if (signed[i]) out.documents.push({
         id: doc.id, deal_id: doc.deal_id, filename: doc.filename, created_at: doc.created_at,

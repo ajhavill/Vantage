@@ -254,24 +254,44 @@ exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  const user = await sb.userFromToken(body.token);   // broker must be signed in
-  if (!user) { console.log("bd-directory-scan: unauthorized"); return { statusCode: 401, body: "unauthorized" }; }
-
   const jobId = String(body.jobId || "");
   if (!/^[0-9a-f-]{36}$/i.test(jobId)) { console.log("bd-directory-scan: bad jobId"); return { statusCode: 400, body: "bad jobId" }; }
 
+  // A job that can't start must still say so on its row (the browser polls it),
+  // or it shows "queued" forever. Only a still-queued job is touched.
+  async function failQueued(msg) {
+    try {
+      await sb.rest("bd_directory_scans?id=eq." + encodeURIComponent(jobId) + "&status=eq.queued", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+        body: JSON.stringify({ status: "error", error: msg, photos: null })
+      });
+    } catch (e) { /* nothing more we can do */ }
+  }
+
+  // broker must be signed in, active, and not a client login
+  const user = await sb.brokerFromToken(body.token);
+  if (!user) {
+    console.log("bd-directory-scan: unauthorized");
+    // no write without a proven sign-in; a stuck scan shows Retry / Delete after 20 minutes
+    return { statusCode: 401, body: "unauthorized" };
+  }
+
   // Load the staged row. service_role bypasses RLS, so verify ownership: the
   // row's org must be the caller's org (same defense-in-depth as the deal fns).
-  let job = null, profile = null;
+  let job = null, lookupFailed = false;
   try {
     const r = await sb.rest("bd_directory_scans?id=eq." + encodeURIComponent(jobId) +
       "&select=id,org_id,building_name,address,submarket,note,photos,status&limit=1");
+    if (!r.ok) lookupFailed = true;
     job = r.data && r.data[0];
-    const p = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
-    profile = p.data && p.data[0];
-  } catch (e) { /* handled below */ }
-  if (!job) { console.log("bd-directory-scan: job not found", jobId); return { statusCode: 404, body: "no job" }; }
-  if (!profile || !profile.org_id || profile.org_id !== job.org_id) {
+  } catch (e) { lookupFailed = true; }
+  if (!job) {
+    console.log("bd-directory-scan: job not found", jobId);
+    if (lookupFailed) await failQueued("The scan couldn't be loaded. Retry it.");
+    return { statusCode: 404, body: "no job" };
+  }
+  if (user.org_id !== job.org_id) {
     console.log("bd-directory-scan: job/org mismatch");
     return { statusCode: 403, body: "forbidden" };
   }

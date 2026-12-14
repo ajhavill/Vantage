@@ -427,8 +427,10 @@ window.TEN = (function(){
   }
 
   /* ---------- drawer / detail ---------- */
+  var drawerSeq=0; // bumps on every open/close; a tenant-get reply for an older click is dropped
   async function openDrawer(id){
     var t=TENANTS.filter(function(x){return x.id===id;})[0]; if(!t) return;
+    var seq=++drawerSeq;
     var b=BUILD[t.buildingId]||{};
     $('scrim').classList.add('on'); var d=$('drawer'); d.classList.add('on'); d.setAttribute('aria-hidden','false');
     var internal = mode==='ops';
@@ -438,9 +440,11 @@ window.TEN = (function(){
       + '<div class="dbody" id="dbody"><div class="loading">Loading…</div></div>';
     try{
       var r=await callFn('tenant-get', {companyId:id});
+      if(seq!==drawerSeq) return; // another tenant was clicked (or the drawer closed) since
+      internal = mode==='ops';
       var tt=r.tenant, snaps=r.snapshots||[];
       var kv='<div class="kv">'
-        + '<div class="k">Propensity</div><div class="v">'+scoreHtml(tt.propensity.score)+'</div>'
+        + (internal ? '<div class="k">Propensity</div><div class="v">'+scoreHtml(tt.propensity.score)+'</div>' : '')
         + '<div class="k">Lease expires</div><div class="v">'+fdate(tt.leaseExpiration)+' · '+mteHtml(tt)+'</div>'
         + '<div class="k">Commencement</div><div class="v">'+fdate(tt.leaseCommencement)+'</div>'
         + '<div class="k">Estimated RSF</div><div class="v mono">'+fnum(tt.rsf)+'</div>'
@@ -449,7 +453,7 @@ window.TEN = (function(){
         + '<div class="k">Funding</div><div class="v">'+(tt.fundingRound?esc(tt.fundingRound)+' · '+fdate(tt.fundingDate):'—')+'</div>'
         + '<div class="k">Sublease</div><div class="v">'+(tt.subleaseFlag?'Listed':'No')+'</div>'
         + '</div>'
-        + chipsHtml(tt.propensity.chips);
+        + (internal ? chipsHtml(tt.propensity.chips) : ''); // score + reason chips are internal-only
       var trend='<div class="sect">Headcount trend</div>'
         + (snaps.length>=2 ? sparkline(snaps.map(function(s){return [s.captured_at,s.headcount];}), 380, 90)
                            : '<div class="muted" style="font-size:12.5px">Not enough snapshots yet to chart a trend.</div>');
@@ -460,9 +464,9 @@ window.TEN = (function(){
         + '<button class="dlk-btn" id="pursueBtn" onclick="TEN.startPursuit(\''+id+'\')">Start a deal for this tenant →</button>'
         + '<div class="muted" style="font-size:12px;margin-top:6px">Creates a deal linked to this company (and their current building) in the pipeline.</div>' : '';
       $('dbody').innerHTML=kv+trend+snapList+addForm+pursue;
-    }catch(e){ $('dbody').innerHTML='<div class="loading">Could not load: '+esc(e.message)+'</div>'; }
+    }catch(e){ if(seq!==drawerSeq) return; $('dbody').innerHTML='<div class="loading">Could not load: '+esc(e.message)+'</div>'; }
   }
-  function closeDrawer(){ $('scrim').classList.remove('on'); var d=$('drawer'); d.classList.remove('on'); d.setAttribute('aria-hidden','true'); }
+  function closeDrawer(){ drawerSeq++; $('scrim').classList.remove('on'); var d=$('drawer'); d.classList.remove('on'); d.setAttribute('aria-hidden','true'); }
   async function addSnap(id){
     var n=Number($('snapN').value); var msg=$('snapMsg');
     if(!Number.isInteger(n)||n<0){ msg.textContent='Enter a whole number.'; return; }
@@ -485,6 +489,7 @@ window.TEN = (function(){
   function setMode(m){ mode=m; [].forEach.call($('modetog').children,function(btn){ btn.className=(btn.getAttribute('data-mode')===m)?'on':''; });
     $('opsControls').style.display = m==='ops'?'flex':'none';
     $('hTitle').textContent = m==='pitch' ? 'Tenant intelligence — presentation' : 'Tenant intelligence';
+    if($('drawer')&&$('drawer').classList.contains('on')) closeDrawer(); // don't leave internal detail open in pitch
     render();
   }
   function toggle(k){ filt[k]=!filt[k]; var el=$(k==='renew'?'fRenew':'fSub'); el.setAttribute('aria-pressed', filt[k]?'true':'false'); el.style.borderColor=filt[k]?'var(--accent)':''; el.style.color=filt[k]?'var(--accent)':''; render(); }

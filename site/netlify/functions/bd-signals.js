@@ -48,12 +48,15 @@ exports.handler = async (event) => {
   // Fetch the feeds five at a time so a full run stays well inside the
   // function's time limit; the database writes below stay one at a time.
   const roster = er.data || [];
+  // a company marked do-not-contact gets no news notes or calls (it is still
+  // stamped as checked below, so it doesn't hold the front of the line)
+  const dnc = (enr) => !!(enr.company && enr.company.status === "do_not_contact");
   const feeds = new Array(roster.length);
   for (let i = 0; i < roster.length; i += 5) {
     await Promise.all(roster.slice(i, i + 5).map(async (enr, k) => {
       const name = bd.plainCompanyName(enr.company && enr.company.name);
       feeds[i + k] = [];
-      if (name.length < 4) return;
+      if (name.length < 4 || dnc(enr)) return;
       try {
         const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 4000);
         const res = await fetch("https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q=" + encodeURIComponent('"' + name + '" when:14d'), { signal: ctl.signal });
