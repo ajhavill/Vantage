@@ -163,7 +163,9 @@ exports.handler = async (event) => {
     const done = {}; pPlan.complete.forEach((id) => { done[id] = true; });
     const tids = enr.rows.filter((e) => done[e.id] && e.tenancy_id).map((e) => e.tenancy_id);
     if (tids.length) {
-      await sb.rest("prospect_tenancies?org_id=eq." + org + "&id=in.(" + tids.join(",") + ")", {
+      await sb.rest("prospect_tenancies?org_id=eq." + org + "&id=in.(" + tids.join(",") + ")" +
+        // finishing the emails never undoes a reply, meeting or client win
+        "&outreach_status=not.in.(responded,meeting,client)", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
         body: JSON.stringify({ outreach_status: "program_complete" })

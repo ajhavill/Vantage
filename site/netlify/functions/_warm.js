@@ -19,9 +19,19 @@ async function markWarm(org, enr, opts) {
   const today = bd.iso(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())));
   const reason = String(opts.reason || "Marked warm").slice(0, 300);
   const patch = { warm: true, warm_reason: reason, warm_at: now.toISOString() };
-  if (opts.pause) { patch.status = opts.status || "responded"; patch.next_touch_date = null; patch.last_reply_at = now.toISOString(); }
+  if (opts.pause) { patch.next_touch_date = null; patch.last_reply_at = now.toISOString(); }
   const r = await sb.rest("prospect_enrollments?org_id=eq." + org + "&id=eq." + enr.id, { method: "PATCH", headers: JSON_MIN, body: JSON.stringify(patch) });
   if (!r.ok) return { ok: false, error: "enrollment update " + r.status };
+  const target = opts.pause ? (opts.status || "responded") : null;
+  if (target) {
+    // Status only moves forward: a reply after a meeting must not drag them
+    // back to 'responded'. The filter makes the database decide, so a meeting
+    // logged a moment ago (between our read and this write) still wins.
+    const s = await sb.rest("prospect_enrollments?org_id=eq." + org + "&id=eq." + enr.id + "&status=not.in.(" + notBelow(target, ENR_RANK) + ")", {
+      method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ status: target })
+    });
+    if (!s.ok) return { ok: false, error: "enrollment status update " + s.status };
+  }
 
   if (opts.pause) {
     // failed program emails too: otherwise a retry from Today would send the
@@ -74,11 +84,25 @@ async function markWarm(org, enr, opts) {
     });
   }
   if (enr.tenancy_id && opts.pause) {
-    await sb.rest("prospect_tenancies?org_id=eq." + org + "&id=eq." + enr.tenancy_id, {
-      method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ outreach_status: opts.status === "meeting" ? "meeting" : "responded", last_contact_date: today })
+    // the contact date always moves; the stage only moves forward (another
+    // contact at the same tenancy may already have had the meeting)
+    const tUrl = "prospect_tenancies?org_id=eq." + org + "&id=eq." + enr.tenancy_id;
+    const tStage = target === "meeting" ? "meeting" : "responded";
+    await sb.rest(tUrl, { method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ last_contact_date: today }) });
+    await sb.rest(tUrl + "&outreach_status=not.in.(" + notBelow(tStage, TEN_RANK) + ")", {
+      method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ outreach_status: tStage })
     });
   }
   return { ok: true, queued: queued, call: call };
+}
+
+// Forward-only stages. A write to stage X is refused when the row already sits
+// at X or later (X itself too: nothing to change). Stages not listed here
+// (active, paused, complete, stopped, in_program, ...) are earlier than all.
+const ENR_RANK = { responded: 1, meeting: 2, client: 3 };
+const TEN_RANK = { responded: 1, meeting: 2, client: 3 };
+function notBelow(stage, rank) {
+  return Object.keys(rank).filter((k) => rank[k] >= rank[stage]).join(",");
 }
 
 const ENR_SELECT = "id,org_id,contact_id,company_id,tenancy_id,status,step,warm,enrolled_at," +
@@ -111,4 +135,4 @@ async function caller(event) {
   return body.next_run ? "scheduled" : null;
 }
 
-module.exports = { markWarm: markWarm, ENR_SELECT: ENR_SELECT, orgId: orgId, logRun: logRun, caller: caller };
+module.exports = { _notBelow: notBelow, markWarm: markWarm, ENR_SELECT: ENR_SELECT, orgId: orgId, logRun: logRun, caller: caller };

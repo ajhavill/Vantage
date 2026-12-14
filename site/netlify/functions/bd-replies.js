@@ -84,6 +84,10 @@ exports.handler = async (event) => {
         const snippet = String(msg.snippet || "").replace(/\s+/g, " ").slice(0, 200);
         // a do-not-contact company's reply is recorded, but no call is put on Today
         const dnc = !!(enr.company && enr.company.status === "do_not_contact");
+        // The roster above was read before this loop; a meeting may have been
+        // logged since. markWarm moves status forward only (never meeting ->
+        // responded), for the enrollment and the tenancy, so the reply is
+        // recorded without undoing a later stage.
         const out = await warm.markWarm(org, enr, {
           reason: "Replied to your email", detail: "Subject: " + (h.subject || "") + "\nThey wrote: " + snippet,
           pause: true, source: "manual", key: "reply", call: !dnc,

@@ -33,6 +33,31 @@ async function patchQueue(id, patch) {
   });
 }
 
+// Claim a row atomically before acting on it: move it out of pending/failed in
+// ONE conditional update. Two requests for the same row (a double-click, two
+// tabs, overlapping Approve-alls) can both read it as waiting; only the one whose
+// update actually changed the row gets it back and goes on to send/advance. The
+// table has no in-progress status, so the claim writes the FINAL status up front
+// and a failed send is rolled back (see release). Returns the claimed row or null.
+async function claimQueue(id, orgId, patch) {
+  const r = await sb.rest("bd_queue?id=eq." + encodeURIComponent(id) + "&org_id=eq." + orgId + "&status=in.(pending,failed)", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+    body: JSON.stringify(patch)
+  });
+  return r.ok && Array.isArray(r.data) && r.data.length ? r.data[0] : null;
+}
+// Undo a claim that didn't go through, only while the row is still in the state
+// this request claimed it into.
+async function releaseQueue(id, claimedStatus, patch) {
+  return sb.rest("bd_queue?id=eq." + encodeURIComponent(id) + "&status=eq." + claimedStatus, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+    body: JSON.stringify(patch)
+  });
+}
+const BUSY = "This touch is already being handled (another request got to it first) — nothing more was done.";
+
 // The program definition now lives in bd_templates (builder). Load the org's
 // steps once per invocation; falls back to the built-in default program.
 async function loadSteps(orgId) {
@@ -70,9 +95,14 @@ async function advanceProspect(row, steps) {
       })
     });
     if (enr.tenancy_id && moved) {
+      // the contact date always updates; the stage never moves back from a reply, meeting or win
       await sb.rest("prospect_tenancies?id=eq." + enr.tenancy_id, {
         method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-        body: JSON.stringify({ outreach_status: adv.done ? "program_complete" : "in_program", last_contact_date: bd.iso(today) })
+        body: JSON.stringify({ last_contact_date: bd.iso(today) })
+      });
+      await sb.rest("prospect_tenancies?id=eq." + enr.tenancy_id + "&outreach_status=not.in.(responded,meeting,client)", {
+        method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+        body: JSON.stringify({ outreach_status: adv.done ? "program_complete" : "in_program" })
       });
     }
   } catch (e) { /* best-effort */ }
@@ -211,11 +241,16 @@ exports.handler = async (event) => {
     const steps = batch.length ? await loadSteps(orgId) : null;
     let sent = 0; const failed = [];
     for (const r of batch) {
-      if (bd.isPlaceholderEmail(r)) { await patchQueue(r.id, { status: "failed", error: PLACEHOLDER }); failed.push({ id: r.id, contact: r.contact_name, error: PLACEHOLDER }); continue; }
+      if (bd.isPlaceholderEmail(r)) {
+        if (await claimQueue(r.id, orgId, { status: "failed", error: PLACEHOLDER })) failed.push({ id: r.id, contact: r.contact_name, error: PLACEHOLDER });
+        continue;
+      }
+      // Claim the row (as sent) before sending: if another send/Approve-all got
+      // to it first, leave it to that request. Recording the send first also
+      // means a run cut off mid-send never sends the email twice.
+      if (!(await claimQueue(r.id, orgId, { status: "sent", sent_at: new Date().toISOString(), error: null }))) continue;
       const s = await sendEmail(r);
-      if (!s.sent) { await patchQueue(r.id, { status: "failed", error: s.error }); failed.push({ id: r.id, contact: r.contact_name, error: s.error }); continue; }
-      // record the send first: if the run is cut off here, the email must not go twice
-      await patchQueue(r.id, { status: "sent", sent_at: new Date().toISOString(), error: null });
+      if (!s.sent) { await releaseQueue(r.id, "sent", { status: "failed", sent_at: null, error: s.error }); failed.push({ id: r.id, contact: r.contact_name, error: s.error }); continue; }
       const adv = await advanceRow(r, steps);
       if (!adv.advanced) await patchQueue(r.id, { error: adv.why || "couldn't move to the next step" });
       sent++;
@@ -234,9 +269,11 @@ exports.handler = async (event) => {
     const steps = letters.length ? await loadSteps(orgId) : null;
     let done = 0;
     for (const r of letters) {
+      // claim first, so an overlapping request never advances the same person twice
+      if (!(await claimQueue(r.id, orgId, { status: "done", sent_at: new Date().toISOString(), error: null }))) continue;
       const adv = await advanceRow(r, steps);
-      const u = await patchQueue(r.id, { status: "done", sent_at: new Date().toISOString(), error: adv.advanced ? null : (adv.why || null) });
-      if (u.ok) done++;
+      if (!adv.advanced && adv.why) await patchQueue(r.id, { error: adv.why });
+      done++;
     }
     return okJSON({ ok: true, done: done });
   }
@@ -254,15 +291,22 @@ exports.handler = async (event) => {
     // Skipping a prospect's program step means "don't do this one": move them
     // on to the next step. Leaving the step owed would strand them, because the
     // engine never re-drafts a touch it has already drafted for that date.
-    if (row.enrollment_id && row.source === "cadence" && row.step && (row.status === "pending" || row.status === "failed")) {
-      const steps = await loadSteps(orgId);
-      const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-      const adv = bd.advance(donePosition(row, steps), steps, today);
-      await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + row.enrollment_id + "&status=eq.active", {
-        method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-        body: JSON.stringify(adv.done ? { step: adv.step, status: "complete", completed_at: new Date().toISOString(), next_touch_date: null }
-          : { step: adv.step, next_touch_date: adv.next_touch_date })
-      });
+    if (actionable(row)) {
+      // claim it as skipped first: a skip racing a send/done must not move the
+      // person on a second time (or skip an email that is going out)
+      const claimed = await claimQueue(row.id, orgId, { status: "skipped" });
+      if (!claimed) return okJSON({ error: BUSY });
+      if (row.enrollment_id && row.source === "cadence" && row.step) {
+        const steps = await loadSteps(orgId);
+        const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+        const adv = bd.advance(donePosition(row, steps), steps, today);
+        await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + row.enrollment_id + "&status=eq.active", {
+          method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+          body: JSON.stringify(adv.done ? { step: adv.step, status: "complete", completed_at: new Date().toISOString(), next_touch_date: null }
+            : { step: adv.step, next_touch_date: adv.next_touch_date })
+        });
+      }
+      return okJSON({ ok: true, row: claimed });
     }
     const r = await patchQueue(row.id, { status: "skipped" });
     return okJSON({ ok: r.ok, row: r.data && r.data[0] });
@@ -273,24 +317,37 @@ exports.handler = async (event) => {
     if (row.status === "sent") return okJSON({ error: "Already sent." });
     if (!actionable(row)) return okJSON({ error: "This email is no longer waiting to go out (it was " + row.status + ") — nothing was sent." });
     if (bd.isPlaceholderEmail(row)) return okJSON({ error: PLACEHOLDER });
+    // claim the row as sent BEFORE sending: only one request can, so a double
+    // click or a second tab never sends the email twice
+    const claimed = await claimQueue(row.id, orgId, { status: "sent", sent_at: new Date().toISOString(), error: null });
+    if (!claimed) return okJSON({ error: BUSY });
     const s = await sendEmail(row);
     if (!s.sent) {
-      await patchQueue(row.id, { status: "failed", error: s.error });
+      await releaseQueue(row.id, "sent", { status: "failed", sent_at: null, error: s.error });
       return okJSON({ error: s.error });
     }
-    let r = await patchQueue(row.id, { status: "sent", sent_at: new Date().toISOString(), error: null });
+    let out = claimed;
     const adv = await advanceRow(row);
-    if (!adv.advanced) r = await patchQueue(row.id, { error: adv.why || "couldn't move to the next step" });
-    return okJSON({ ok: true, row: r.data && r.data[0], advanced: adv.advanced, programDone: !!adv.done });
+    if (!adv.advanced) { const r = await patchQueue(row.id, { error: adv.why || "couldn't move to the next step" }); if (r.data && r.data[0]) out = r.data[0]; }
+    return okJSON({ ok: true, row: out, advanced: adv.advanced, programDone: !!adv.done });
   }
 
   if (action === "done") {
     if (row.touch_type === "email") return okJSON({ error: "Email touches are completed with 'send'." });
     if (row.status === "done") return okJSON({ error: "Already done." });
     if (!actionable(row)) return okJSON({ error: "This touch is no longer waiting (it was " + row.status + ") — nothing was changed." });
-    const adv = await advanceRow(row);
-    const r = await patchQueue(row.id, { status: "done", sent_at: new Date().toISOString(), error: adv.advanced ? null : (adv.why || null) });
-    return okJSON({ ok: true, row: r.data && r.data[0], advanced: adv.advanced, programDone: !!adv.done });
+    // claim first: only one request may complete the touch and advance the person
+    const claimed = await claimQueue(row.id, orgId, { status: "done", sent_at: new Date().toISOString(), error: null });
+    if (!claimed) return okJSON({ error: BUSY });
+    let adv;
+    try { adv = await advanceRow(row); }
+    catch (e) {
+      await releaseQueue(row.id, "done", { status: row.status, sent_at: row.sent_at || null, error: "Couldn't move to the next step: " + String(e.message || e) });
+      return okJSON({ error: "Couldn't move to the next step — the touch is still waiting. " + String(e.message || e) });
+    }
+    let out = claimed;
+    if (!adv.advanced && adv.why) { const r = await patchQueue(row.id, { error: adv.why }); if (r.data && r.data[0]) out = r.data[0]; }
+    return okJSON({ ok: true, row: out, advanced: adv.advanced, programDone: !!adv.done });
   }
 
   return okJSON({ error: "Unknown action." });
