@@ -78,8 +78,13 @@
   // catalog = vantage-data.json buildings ({id,name,addr,...}). Address match
   // first (MarketSpaces matcher); exact name match as a fallback for CoStar
   // rows that lead with the building name.
-  function matchCatalog(address, name, catalog) {
+  function matchCatalog(address, name, catalog, city) {
     if (!catalog || !catalog.length || !MS) return null;
+    // The catalog is Santa Monica. A building in another city must not take a
+    // Santa Monica building's identity because the street number and name agree
+    // ("3000 W Olympic Blvd, Los Angeles" is not 3000 Olympic Blvd, SM).
+    var c = toStr(city);
+    if (c && !/santa\s*monica/i.test(c)) return null;
     if (address) {
       var hit = MS.matchBuilding({ address: address }, catalog);
       if (hit) return hit;
@@ -140,7 +145,7 @@
       .filter(function (b) { return b && (toStr(b.address) || toStr(b.name)); })
       .map(function (b) {
         var address = toStr(b.address);
-        var cat = matchCatalog(address, b.name, catalog);
+        var cat = matchCatalog(address, b.name, catalog, b.city);
         var entry = {
           name: toStr(b.name),
           address: address,
@@ -162,6 +167,15 @@
         entry.alreadyOnDeal = isOnDeal(entry, existingProps);
         return entry;
       });
+    // a building listed twice in one report (summary grid + profile page) becomes one
+    // entry with both sets of spaces, not two deal properties
+    var seenB = {}, merged = [];
+    buildings.forEach(function (e) {
+      var k = e.buildingId || (MS ? MS.normalizeAddress(e.address || e.name || "").key : String(e.address || e.name).toLowerCase());
+      if (k && seenB[k]) { var f = seenB[k]; f.spaces = f.spaces.concat(e.spaces); f.floorPlanPages = f.floorPlanPages.concat(e.floorPlanPages); ["class", "rba", "yearBuilt", "city", "name"].forEach(function (x) { if (f[x] == null && e[x] != null) f[x] = e[x]; }); return; }
+      if (k) seenB[k] = e; merged.push(e);
+    });
+    buildings = merged;
     return {
       reportDate: reportDate,
       asOf: reportDate || toDate(ctx.today) || todayISO(),  // report date wins; today is the fallback
@@ -212,7 +226,10 @@
       source_detail: "report: " + plan.filename + " (" + plan.asOf + ")",
       as_of: plan.asOf,
       status: "active",
-      dedup_key: dedupKey(entry.address || entry.name || "", space.suite),
+      // no suite number: key on the floor, then the size, so three unnamed floors
+      // stay three spaces instead of collapsing into one
+      dedup_key: dedupKey(entry.address || entry.name || "", space.suite != null && String(space.suite).trim() !== "" ? space.suite
+        : (space.floor != null && String(space.floor).trim() !== "" ? "fl" + space.floor : (space.sf != null ? "sf" + space.sf : ""))),
       raw: space.raw || null
     };
   }
@@ -230,7 +247,10 @@
   // the fields refreshed when a dedup_key already exists (re-import = update,
   // never duplicate; provenance + freshness move forward with the new report)
   function spacePatch(row) {
-    return {
+    // Refresh what the report says; never blank a field the report leaves empty
+    // (CoStar "Withheld"), and never re-label a flyer or listing-broker row as a
+    // CoStar row (that would drop it from client surveys).
+    var out = {
       building_id: row.building_id,
       building_name: row.building_name,
       suite: row.suite,
@@ -246,12 +266,12 @@
       listing_email: row.listing_email,
       listing_phone: row.listing_phone,
       available_date: row.available_date,
-      source: "costar-report",
-      source_detail: row.source_detail,
       as_of: row.as_of,
       status: "active",
       raw: row.raw
     };
+    Object.keys(out).forEach(function (k) { if (out[k] == null || out[k] === "") delete out[k]; });
+    return out;
   }
 
   /* ---------------- summary ---------------- */

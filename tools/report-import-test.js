@@ -114,7 +114,8 @@ plan.buildings[0].include = true;
 
 console.log("\n== spacePatch (refresh on dedup hit) ==");
 const patch = RI.spacePatch(r0);
-ok("patch refreshes economics + freshness", patch.sf === 4500 && patch.asking_rate === 4.75 && patch.as_of === "2026-07-01" && patch.status === "active" && patch.source === "costar-report");
+ok("patch refreshes economics + freshness", patch.sf === 4500 && patch.asking_rate === 4.75 && patch.as_of === "2026-07-01" && patch.status === "active" && !("source" in patch));
+ok("patch never blanks a field the report left empty", !("listing_email" in RI.spacePatch(Object.assign({}, r0, { listing_email: null }))));
 ok("patch never carries org_id/dedup_key/address", !("org_id" in patch) && !("dedup_key" in patch) && !("address" in patch));
 
 /* ---------------- summary math ---------------- */

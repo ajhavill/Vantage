@@ -86,7 +86,9 @@
     var g = o.growth || {}, bands = {};
     ["low", "base", "high"].forEach(function (b) {
       var need = null, rsf, hasGrowth = n(o.headcountStart) > 0 && g[b] != null;
-      if (o.sizeMode === "byHeadcount") { need = requiredRSF(o, g[b]); rsf = n(o.rsfOverride) || need.rsf; }
+      // sized to the team only once there is a team: with no headcount entered this
+      // would be 0 SF and a $0 "winner", so fall back to the option's own size
+      if (o.sizeMode === "byHeadcount" && n(o.headcountStart) > 0) { need = requiredRSF(o, g[b]); rsf = n(o.rsfOverride) || need.rsf; }
       else { rsf = n(o.rsf); if (hasGrowth) need = requiredRSF(o, g[b]); }
       var res = computeOption(o, rsf);
       res.requiredRSF = need ? need.rsf : null;

@@ -2503,12 +2503,16 @@ window.DF = (function(){
     }
   }
   function riPoll(jobId){
+    var started=Date.now();
     _riTimer2=setInterval(async function(){
+      // a background job that died never writes a status: give up after 10 minutes
+      if(Date.now()-started>10*60000){ clearInterval(_riTimer2); clearInterval(_riTimer); riFailPill('The reader did not finish after 10 minutes. Try again, or split the report into smaller files.'); return; }
+      var consumed=false;
       try{
         // never select pdf_b64/src_text — that's the staged multi-MB upload
         var rows=await q(sb.from('deal_report_imports').select('id,status,result,error').eq('id',jobId).limit(1));
         var row=rows&&rows[0]; if(!row||row.status==='queued') return;
-        clearInterval(_riTimer2); clearInterval(_riTimer);
+        clearInterval(_riTimer2); clearInterval(_riTimer); consumed=true;
         // consume: job rows are transient — delete now that we hold the result
         try{ await q(sb.from('deal_report_imports').delete().eq('id',jobId)); }catch(e){}
         if(row.status==='error'){ riFailPill(row.error||'The reader failed. Try again.'); return; }
@@ -2519,7 +2523,11 @@ window.DF = (function(){
         if(!_ri.plan.buildings.length){ riFailPill('No buildings found in that document — is it a CoStar availability report or survey export?'); return; }
         pillSet('ri','📄 Report read — '+_ri.plan.buildings.length+' building'+(_ri.plan.buildings.length===1?'':'s')+' · Review &amp; import','ready',function(){ riReview(); });
         aiToast('Report read ✓ — click the button at the bottom to review & import.');
-      }catch(e){ /* transient — keep polling */ }
+      }catch(e){
+        // before the result was taken: a network blip, keep polling. After: polling has
+        // stopped, so say what went wrong instead of freezing on "Reading…"
+        if(consumed) riFailPill('The report was read but could not be prepared for review: '+(e.message||e));
+      }
     },4000);
   }
   // Errors surface on the pill first; clicking it opens the full explanation
@@ -2924,9 +2932,11 @@ window.DF = (function(){
   }
   function bfPoll(){
     clearInterval(_bfTimer);
+    var started=Date.now();
     _bfTimer=setInterval(async function(){
       var pending=_bf.jobs.filter(function(j){ return j.status==='queued'; }).map(function(j){ return j.id; });
       if(!pending.length){ clearInterval(_bfTimer); return; }
+      if(Date.now()-started>10*60000){ bfFailPill('The brochure reader did not finish after 10 minutes. Try again.', ''); return; }
       try{
         // never select pdf_b64 — that's the staged multi-MB upload
         var rows=await q(sb.from('deal_brochure_extracts').select('id,status,result,error').in('id',pending));
@@ -5217,11 +5227,22 @@ window.DF = (function(){
   // Map a saved proposal round to occupancy-model option economics.
   function roundToEcon(r){
     var nnn=['NNN','NN','N','ABS'].indexOf(r.rent_basis)>=0;
-    return { rsf:num(r.size_sf)||10000, termMonths:num(r.term_months)||60,
-      baseRentPSFmo:num(r.base_rent_psf)||0,     // already per month
+    // 0% bumps stay 0% (only a blank uses the 3% default); a blank size or term is
+    // left out so it doesn't overwrite what the option already has
+    var out={ baseRentPSFmo:num(r.base_rent_psf)||0,     // already per month
       opexBasePSFmo:num(r.opex_psf)||0,
-      structure:nnn?'NNN':'FSG', rentEscalationPct:num(r.annual_escalation_pct)||3,
+      structure:nnn?'NNN':'FSG', rentEscalationPct:num(r.annual_escalation_pct)==null?3:num(r.annual_escalation_pct),
       freeRentMonths:num(r.free_rent_months)||0, tiPSF:num(r.ti_psf)||0 };
+    if(num(r.size_sf)) out.rsf=num(r.size_sf);
+    if(num(r.term_months)) out.termMonths=num(r.term_months);
+    return out;
+  }
+  // lease term in whole months from the abstract's dates (a 66-month lease is 66, not 60)
+  function abstractTermMonths(a){
+    if(!a||!a.commencement_date||!a.expiration_date) return 60;
+    var c=String(a.commencement_date).slice(0,10).split('-').map(Number), e=String(a.expiration_date).slice(0,10).split('-').map(Number);
+    var m=(e[0]-c[0])*12+(e[1]-c[1])+(e[2]>=c[2]-1?1:0);
+    return m>0?m:60;
   }
   function syncDealModel(dealId, proposals, rounds, abstract){
     var key=modelKey(dealId), model;
@@ -5242,10 +5263,15 @@ window.DF = (function(){
     model.options=model.options.filter(function(o){ return !(o.proposalId && !latestRound[o.proposalId]); });
     // refresh EVERY existing linked option from its proposal's latest round (keeps
     // manually-added draft-based options fresh too)
+    // A final round wins over a newer draft: a half-filled draft must not wipe the
+    // agreed numbers out of the analysis.
     model.options.forEach(function(o){
-      if(o.proposalId && latestRound[o.proposalId]){ Object.assign(o, roundToEcon(latestRound[o.proposalId])); var pr=propById[o.proposalId]; if(pr&&pr.title) o.name=pr.title; }
+      var src=o.proposalId && (finalBest[o.proposalId]||latestRound[o.proposalId]);
+      if(src){ Object.assign(o, roundToEcon(src)); var pr=propById[o.proposalId]; if(pr&&pr.title) o.name=pr.title; }
     });
-    var byProp={}; model.options.forEach(function(o){ if(o.proposalId) byProp[o.proposalId]=o; });
+    // proposals already in the model (linked, or unlinked/removed by the broker) are not re-added
+    var byProp={}; model.options.forEach(function(o){ if(o.proposalId) byProp[o.proposalId]=o; if(o.srcProposalId) byProp[o.srcProposalId]=o; });
+    (model.dismissed||[]).forEach(function(pid){ byProp[pid]=true; });
     // auto-add a "go" option for any proposal with a FINAL round that isn't modeled yet
     Object.keys(finalBest).forEach(function(pid){
       if(byProp[pid]) return;
@@ -5254,15 +5280,19 @@ window.DF = (function(){
     });
     // refresh / create a "stay" option from the lease abstract
     if(abstract){
-      var termY=5; if(abstract.commencement_date&&abstract.expiration_date){ var c=new Date(abstract.commencement_date),e=new Date(abstract.expiration_date); var yy=Math.round((e-c)/(365.25*86400000)); if(yy>0) termY=yy; }
-      var aecon={ rsf:num(abstract.size_sf)||10000, baseRentPSFmo:num(abstract.base_rent_psf)||0, termMonths:termY*12 };
+      var aecon={ baseRentPSFmo:num(abstract.base_rent_psf)||0, termMonths:abstractTermMonths(abstract) };
+      if(num(abstract.size_sf)) aecon.rsf=num(abstract.size_sf);
+      var abstractGone=model.options.some(function(o){ return o.srcAbstract; }) || (model.dismissed||[]).indexOf('abstract')>=0;
       if(abstractOpt) Object.assign(abstractOpt, aecon);
-      else model.options.unshift(Object.assign(optSeed('Renew in place','stay','FSG'), aecon, {fromAbstract:true}));
+      else if(!abstractGone) model.options.unshift(Object.assign(optSeed('Renew in place','stay','FSG'), aecon, {fromAbstract:true}));
     }
     // once real linked options exist, drop the pristine default blanks
     var hasLinked=model.options.some(function(o){ return o.proposalId||o.fromAbstract; });
     if(hasLinked) model.options=model.options.filter(function(o){ return !o._default; });
-    if(model.options.length){ try{ localStorage.setItem(key, JSON.stringify(model)); }catch(e){} }
+    // only keep a model for a deal that has one: saving the blank default on every
+    // open put a "Model" chip on deals that were never modeled
+    var existed=false; try{ existed=localStorage.getItem(key)!=null; }catch(e){}
+    if(model.options.length && (existed||hasLinked)){ try{ localStorage.setItem(key, JSON.stringify(model)); }catch(e){} }
     // if the model view is open on this deal, re-render live
     if(_modelDeal===dealId && $('modelView') && $('modelView').style.display!=='none'){ _model=model; renderModel(); }
   }
@@ -5278,7 +5308,10 @@ window.DF = (function(){
     try{ var raw=localStorage.getItem(key); model = raw? JSON.parse(raw) : defaultModel(); }catch(e){ model=defaultModel(); }
     if(!model.options) model.options=[];
     model.options.forEach(migrateOpt);
-    var econ = rounds.length ? roundToEcon(rounds[0]) : {};
+    if(!rounds.length){ alert('This proposal has no terms yet. Add a round first, then add it to the financial analysis.'); return; }
+    var fin=rounds.filter(function(r){ return r.status==='final'; })[0];
+    var econ = roundToEcon(fin||rounds[0]);
+    model.dismissed=(model.dismissed||[]).filter(function(x){ return x!==proposalId; });   // asked for it again
     var ex = model.options.filter(function(o){ return o.proposalId===proposalId; })[0];
     if(ex){ Object.assign(ex, econ); if(pr&&pr.title) ex.name=pr.title; }
     else { model.options.push(Object.assign(optSeed((pr&&pr.title)||'Proposal','go',econ.structure||'NNN'), econ, {proposalId:proposalId})); }
@@ -5362,8 +5395,17 @@ window.DF = (function(){
   function modelToggle(optId,path,checked){ var o=_model.options.filter(function(x){return x.id===optId;})[0]; if(!o) return; mSet(o,path,!!checked); saveModel(); renderModel(); }
   function modelDeal(path,value){ mSet(_model,path, value===''?0:Number(value)); saveModel(); refreshOutputs(); }
   function modelAdd(){ _model.options.push(optSeed('New option','go','NNN')); saveModel(); renderModel(); }
-  function modelRemove(id){ if(_model.options.length<=1) return; _model.options=_model.options.filter(function(o){return o.id!==id;}); saveModel(); renderModel(); }
-  function modelUnlink(id){ var o=_model.options.filter(function(x){return x.id===id;})[0]; if(!o) return; delete o.proposalId; delete o.fromAbstract; saveModel(); renderModel(); }
+  function modelRemove(id){
+    if(_model.options.length<=1) return;
+    var o=_model.options.filter(function(x){return x.id===id;})[0];
+    // remember a removed linked option so opening the deal doesn't add it back
+    if(o){ _model.dismissed=_model.dismissed||[]; var pid=o.proposalId||o.srcProposalId; if(pid) _model.dismissed.push(pid); if(o.fromAbstract||o.srcAbstract) _model.dismissed.push('abstract'); }
+    _model.options=_model.options.filter(function(o){return o.id!==id;}); saveModel(); renderModel();
+  }
+  function modelUnlink(id){ var o=_model.options.filter(function(x){return x.id===id;})[0]; if(!o) return;
+    // keep where it came from, so the next deal open doesn't add a second linked copy
+    if(o.proposalId) o.srcProposalId=o.proposalId; if(o.fromAbstract) o.srcAbstract=true;
+    delete o.proposalId; delete o.fromAbstract; saveModel(); renderModel(); }
   function modelPrint(){ window.print(); }
 
   /* ---- Phase 4: scenario presets ---- */
@@ -5392,24 +5434,21 @@ window.DF = (function(){
     var propName={}; props.forEach(function(p){ propName[p.id]=p.name; });
     var opts=[];
     if(abst){
-      var termY=5;
-      if(abst.commencement_date&&abst.expiration_date){ var c=new Date(abst.commencement_date), e=new Date(abst.expiration_date); var yr=Math.round((e-c)/(365.25*86400000)); if(yr>0) termY=yr; }
-      opts.push(Object.assign(optSeed('Renew in place','stay','FSG'), { rsf:num(abst.size_sf)||10000, baseRentPSFmo:num(abst.base_rent_psf)||0, termMonths:termY*12 }));
+      var ao={ baseRentPSFmo:num(abst.base_rent_psf)||0, termMonths:abstractTermMonths(abst), fromAbstract:true };
+      if(num(abst.size_sf)) ao.rsf=num(abst.size_sf);
+      opts.push(Object.assign(optSeed('Renew in place','stay','FSG'), ao));
     }
     var best={}; rounds.forEach(function(r){ var b=best[r.proposal_id]; if(!b||r.round_no>b.round_no) best[r.proposal_id]=r; });
     proposals.forEach(function(pr){
       var r=best[pr.id]; if(!r) return;
       var name=(pr.property_id&&propName[pr.property_id])||pr.title||'Proposal';
-      var nnn=['NNN','NN','N','ABS'].indexOf(r.rent_basis)>=0;
-      opts.push(Object.assign(optSeed(name,'go',nnn?'NNN':'FSG'), {
-        rsf:num(r.size_sf)||10000, termMonths:num(r.term_months)||60,
-        baseRentPSFmo:num(r.base_rent_psf)||0, opexBasePSFmo:num(r.opex_psf)||0,
-        rentEscalationPct:num(r.annual_escalation_pct)||3, freeRentMonths:num(r.free_rent_months)||0, tiPSF:num(r.ti_psf)||0
-      }));
+      var econ=roundToEcon(r);
+      // pulled options stay linked to their proposal, so later rounds flow in and nothing is re-added twice
+      opts.push(Object.assign(optSeed(name,'go',econ.structure), econ, {proposalId:pr.id}));
     });
     if(!opts.length){ alert('Nothing to pull yet. Add a lease abstract or some proposal rounds to this deal, then pull.'); return; }
     if(!confirm('Pull '+opts.length+' option'+(opts.length>1?'s':'')+' from '+(abst?'the lease abstract + ':'')+'this deal\'s proposals? This replaces the current options.')) return;
-    _model.options=opts; saveModel(); renderModel();
+    _model.options=opts; _model.dismissed=[]; saveModel(); renderModel();
   }
 
   function computeRuns(){ return _model.options.map(function(o){ return VModel.runOption(mergeDeal(o)); }); }
