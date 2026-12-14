@@ -189,11 +189,26 @@
    * NOTE: never select pdf_b64 here — that's the staged multi-MB upload. */
   var JOB_COLS = "id,filename,status,error,result,created_at";
   var POLL_MS = 3000;
+  // Stop waiting after 10 minutes: a job still 'queued' by then has died
+  // server-side (timeout, crash) and will never flip, so show it as failed
+  // instead of spinning forever. If it does finish later, a reload shows it.
+  var JOB_TIMEOUT_MS = 10 * 60 * 1000;
+  function expireStaleJobs(jobs) {
+    var now = Date.now();
+    (jobs || []).forEach(function (j) {
+      var t = new Date(j.created_at).getTime();
+      if (j.status === "queued" && isFinite(t) && now - t > JOB_TIMEOUT_MS) {
+        j.status = "error";
+        j.error = "The reader didn’t finish within 10 minutes, so it was stopped. Dismiss this and try again — a lighter PDF (or just the statistics pages) usually helps.";
+      }
+    });
+    return jobs || [];
+  }
 
   function loadJobs() {
     var sb = sbc(); if (!sb) return;
     q(sb.from("market_report_extracts").select(JOB_COLS).order("created_at", { ascending: false }))
-      .then(function (rows) { st.jobs = rows || []; render(); ensurePoller(); })
+      .then(function (rows) { st.jobs = expireStaleJobs(rows); render(); ensurePoller(); })
       .catch(function () { /* table missing → the import flow surfaces it */ });
   }
 
@@ -202,12 +217,23 @@
     if (!pending) { if (_jobsIv) { clearInterval(_jobsIv); _jobsIv = null; } return; }
     if (_jobsIv) return;
     _jobsIv = setInterval(function () {
+      // time out locally too, so a run of failed polls can't keep it spinning
+      var was = {}; st.jobs.forEach(function (j) { was[j.id] = j.status; });
+      expireStaleJobs(st.jobs);
+      var expired = st.jobs.filter(function (j) { return was[j.id] === "queued" && j.status !== "queued"; });
+      if (expired.length) {
+        expired.forEach(function (j) {
+          if (_imp && _imp.jobId === j.id && _imp.stage === "reading" && document.getElementById("mrOvl")) failSheet(j.error);
+        });
+        render(); ensurePoller();
+        if (!_jobsIv) return;
+      }
       var sb = sbc(); if (!sb) return;
       q(sb.from("market_report_extracts").select(JOB_COLS).order("created_at", { ascending: false }))
         .then(function (rows) {
           var prev = {}; st.jobs.forEach(function (j) { prev[j.id] = j.status; });
-          st.jobs = rows || [];
-          // a job the open sheet is watching just settled → drive the sheet
+          st.jobs = expireStaleJobs(rows);
+          // a job the open sheet is watching just settled (or timed out) → drive the sheet
           st.jobs.forEach(function (j) {
             if (prev[j.id] === "queued" && j.status !== "queued" &&
                 _imp && _imp.jobId === j.id && _imp.stage === "reading" && document.getElementById("mrOvl")) {

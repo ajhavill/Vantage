@@ -74,7 +74,8 @@ async function extractWithClaude(system, userText) {
     },
     body: JSON.stringify({
       model: "claude-opus-4-8",
-      max_tokens: 8000,
+      // adaptive thinking shares this budget; 8000 could be eaten by thinking alone
+      max_tokens: 16000,
       // Same call shape as the previously-working drafter: adaptive thinking is
       // opt-in on Opus 4.8 (omitting it runs with none), and effort/format live
       // together in output_config.
@@ -86,11 +87,20 @@ async function extractWithClaude(system, userText) {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data && data.error && data.error.message) || ("Anthropic HTTP " + res.status));
+  if (!data || typeof data !== "object") throw new Error("the AI service sent back an unreadable reply — try again");
   if (data.stop_reason === "refusal") throw new Error("The model's safety system declined this request.");
+  if (data.stop_reason === "max_tokens") throw new Error("the deal points were too long to read in one go — shorten them and try again");
   const textBlock = (data.content || []).filter((b) => b.type === "text")[0];
   if (!textBlock || !textBlock.text) throw new Error("No extraction returned.");
-  return JSON.parse(textBlock.text);
+  let out;
+  try { out = JSON.parse(textBlock.text); } catch (e) { throw new Error("the AI's answer was incomplete — try again"); }
+  if (!out || typeof out !== "object" || Array.isArray(out)) throw new Error("the AI's answer was empty — try again");
+  return out;
 }
+
+// PostgREST error body → its human message (falls back to the raw text / status)
+function dbMsg(r) { try { const j = JSON.parse(r.text || ""); if (j && j.message) return j.message; } catch (e) { /* not JSON */ } return r.text || ("HTTP " + r.status); }
+function numOrNull(v) { return (typeof v === "number" && isFinite(v)) ? v : null; }
 
 // A background function answers 202 before it does any work, so every failure
 // below is invisible to the browser. Record each one: bd_job_runs for the
@@ -136,7 +146,6 @@ exports.handler = async (event) => {
 
   const user = await sb.brokerFromToken(body.token);   // broker must be signed in
   if (!user) { await logFail("unauthorized — broker token rejected", { dealId: dealId }); return { statusCode: 401, body: "unauthorized" }; }
-  if (!process.env.ANTHROPIC_API_KEY) { await failRound(dealId, proposalId, user.id, "ANTHROPIC_API_KEY is not set on the site"); return { statusCode: 500, body: "no key" }; }
 
   // defense in depth: service_role bypasses RLS, so verify this broker owns the deal
   let deal = null;
@@ -151,6 +160,8 @@ exports.handler = async (event) => {
   let propOk = false;
   try { const pr = await sb.rest("proposals?id=eq." + proposalId + "&deal_id=eq." + dealId + "&select=id&limit=1"); propOk = !!(pr.ok && pr.data && pr.data[0]); } catch (e) { /* leave false */ }
   if (!propOk) { await logFail("proposal does not belong to this deal", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
+  // only now — ownership proven — may a failure note be written into the proposal
+  if (!process.env.ANTHROPIC_API_KEY) { await failRound(dealId, proposalId, user.id, "ANTHROPIC_API_KEY is not set on the site"); return { statusCode: 500, body: "no key" }; }
 
   const system =
     "You are a data-extraction assistant for a commercial real estate proposal. The broker dictated deal points; your ONLY " +
@@ -195,9 +206,10 @@ exports.handler = async (event) => {
     status: "draft", source: "ai", draft_text: null,
     summary: out.summary || null,
     rent_basis: RENT_BASES.indexOf(ec.rent_basis) >= 0 ? ec.rent_basis : null,
-    base_rent_psf: ec.base_rent_psf, opex_psf: ec.opex_psf, size_sf: ec.size_sf,
-    term_months: ec.term_months, annual_escalation_pct: ec.annual_escalation_pct,
-    free_rent_months: ec.free_rent_months, ti_psf: ec.ti_psf, created_by: user.id
+    base_rent_psf: numOrNull(ec.base_rent_psf), opex_psf: numOrNull(ec.opex_psf), size_sf: numOrNull(ec.size_sf),
+    term_months: numOrNull(ec.term_months) == null ? null : Math.round(ec.term_months),
+    annual_escalation_pct: numOrNull(ec.annual_escalation_pct),
+    free_rent_months: numOrNull(ec.free_rent_months), ti_psf: numOrNull(ec.ti_psf), created_by: user.id
   };
   const ins = await sb.rest("proposal_rounds", {
     method: "POST",
@@ -206,7 +218,8 @@ exports.handler = async (event) => {
   });
   if (!ins.ok) {
     console.log("ai-draft: round insert failed:", ins.text);
-    await logFail("round insert rejected: " + (ins.text || ins.status), { dealId: dealId, proposalId: proposalId });
+    // failRound logs to bd_job_runs AND leaves a visible note round for the broker
+    await failRound(dealId, proposalId, user.id, "the drafted round couldn't be saved (" + String(dbMsg(ins)).slice(0, 160) + ")");
     return { statusCode: 200, body: "save failed" };
   }
 

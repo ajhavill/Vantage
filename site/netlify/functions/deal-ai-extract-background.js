@@ -89,7 +89,9 @@ async function extractWithClaude(src, filename) {
     },
     body: JSON.stringify({
       model: "claude-opus-4-8",
-      max_tokens: 4000,
+      // adaptive thinking draws on this same budget — 4000 let a long LOI's
+      // thinking consume it all and return no answer (stop_reason max_tokens)
+      max_tokens: 16000,
       thinking: { type: "adaptive" },
       output_config: { effort: "high", format: { type: "json_schema", schema: SCHEMA } },
       system: system,
@@ -104,11 +106,20 @@ async function extractWithClaude(src, filename) {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data && data.error && data.error.message) || ("Anthropic HTTP " + res.status));
+  if (!data || typeof data !== "object") throw new Error("the AI service sent back an unreadable reply — try again");
   if (data.stop_reason === "refusal") throw new Error("The model's safety system declined this request.");
+  if (data.stop_reason === "max_tokens") throw new Error("the document was too long to read in one go");
   const textBlock = (data.content || []).filter((b) => b.type === "text")[0];
   if (!textBlock || !textBlock.text) throw new Error("No extraction returned.");
-  return JSON.parse(textBlock.text);
+  let out;
+  try { out = JSON.parse(textBlock.text); } catch (e) { throw new Error("the AI's answer was incomplete — try again"); }
+  if (!out || typeof out !== "object" || Array.isArray(out)) throw new Error("the AI's answer was empty — try again");
+  return out;
 }
+
+// PostgREST error body → its human message (falls back to the raw text / status)
+function dbMsg(r) { try { const j = JSON.parse(r.text || ""); if (j && j.message) return j.message; } catch (e) { /* not JSON */ } return r.text || ("HTTP " + r.status); }
+function numOrNull(v) { return (typeof v === "number" && isFinite(v)) ? v : null; }
 
 // A background function answers 202 before doing any work, so nothing below is
 // visible to the browser. Record every failure: bd_job_runs for the operator
@@ -156,29 +167,31 @@ exports.handler = async (event) => {
 
   const user = await sb.brokerFromToken(body.token);   // broker must be signed in
   if (!user) { await logFail("unauthorized — broker token rejected", { dealId: dealId }); return { statusCode: 401, body: "unauthorized" }; }
-  if (!process.env.ANTHROPIC_API_KEY) { await failRound(dealId, proposalId, user.id, "ANTHROPIC_API_KEY is not set on the site"); return { statusCode: 500, body: "no key" }; }
+  if (!sb.isUuid(dealId) || !sb.isUuid(proposalId)) { await logFail("missing or malformed deal/proposal id", { dealId: dealId }); return { statusCode: 400, body: "missing fields" }; }
 
-  if (!sb.isUuid(dealId) || !sb.isUuid(proposalId)) return { statusCode: 400, body: "missing fields" };
-  if (storagePath && !sb.safePath(storagePath)) return { statusCode: 400, body: "bad path" };
-  if (!storagePath && !pastedText) { await failRound(dealId, proposalId, user.id, "nothing to read — no file and no text"); return { statusCode: 400, body: "missing source" }; }
-  // Guard against a near-empty paste burning an Opus call on nothing.
-  if (!storagePath && pastedText.length < 40) { await failRound(dealId, proposalId, user.id, "the pasted text was too short to read"); return { statusCode: 400, body: "text too short" }; }
-  // storage RLS scopes deal-files by first path folder = deal_id; enforce it here too
-  if (storagePath && storagePath.split("/")[0] !== dealId) { await failRound(dealId, proposalId, user.id, "upload path did not match this deal"); return { statusCode: 400, body: "bad path" }; }
-
-  // defense in depth: service_role bypasses RLS, so verify this broker owns the deal
+  // Ownership FIRST — failRound writes a round into the named proposal, so
+  // nothing (not even a failure note) may be written until this caller is proven
+  // to own the deal and the proposal is proven to be one of its proposals.
+  // service_role bypasses RLS, so this check is the only thing standing guard.
   let deal = null;
   try {
     const r = await sb.rest("deals?id=eq." + dealId + "&select=id,owner_id&limit=1");
     deal = r.data && r.data[0];
   } catch (e) { /* leave null */ }
-  // Nothing is written until ownership is proven: a failure note must never land
-  // in someone else's proposal.
   if (!deal || deal.owner_id !== user.id) { await logFail("deal not found or not owned by caller", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
-  // and the proposal must be one of this deal's
   let propOk = false;
   try { const pr = await sb.rest("proposals?id=eq." + proposalId + "&deal_id=eq." + dealId + "&select=id&limit=1"); propOk = !!(pr.ok && pr.data && pr.data[0]); } catch (e) { /* leave false */ }
   if (!propOk) { await logFail("proposal does not belong to this deal", { dealId: dealId }); return { statusCode: 403, body: "forbidden" }; }
+
+  // From here on the caller owns the deal + proposal, so failures land as a
+  // visible draft round in THEIR proposal.
+  if (!process.env.ANTHROPIC_API_KEY) { await failRound(dealId, proposalId, user.id, "ANTHROPIC_API_KEY is not set on the site"); return { statusCode: 500, body: "no key" }; }
+  if (storagePath && !sb.safePath(storagePath)) { await failRound(dealId, proposalId, user.id, "the upload path was invalid"); return { statusCode: 400, body: "bad path" }; }
+  if (!storagePath && !pastedText) { await failRound(dealId, proposalId, user.id, "nothing to read — no file and no text"); return { statusCode: 400, body: "missing source" }; }
+  // Guard against a near-empty paste burning an Opus call on nothing.
+  if (!storagePath && pastedText.length < 40) { await failRound(dealId, proposalId, user.id, "the pasted text was too short to read"); return { statusCode: 400, body: "text too short" }; }
+  // storage RLS scopes deal-files by first path folder = deal_id; enforce it here too
+  if (storagePath && storagePath.split("/")[0] !== dealId) { await failRound(dealId, proposalId, user.id, "upload path did not match this deal"); return { statusCode: 400, body: "bad path" }; }
 
   // PDF wins when both are present — the real document keeps layout that a
   // browser-flattened .docx loses.
@@ -212,7 +225,7 @@ exports.handler = async (event) => {
   const noteBits = [];
   noteBits.push("• AI-read from " + srcLabel + " (" + conf + " confidence)" + (ex.is_proposal === false ? " — may not be a proposal" : ""));
   if (ex.summary) noteBits.push("• " + ex.summary);
-  (ex.notable || []).forEach((n) => { if (n) noteBits.push("• " + String(n)); });
+  (Array.isArray(ex.notable) ? ex.notable : []).forEach((n) => { if (n) noteBits.push("• " + String(n)); });
   noteBits.push("• Verify against the " + (src.text ? "original message" : "source PDF") + " before marking final.");
 
   const basis = RENT_BASES.indexOf(ec.rent_basis) >= 0 ? ec.rent_basis : null;
@@ -222,9 +235,10 @@ exports.handler = async (event) => {
     status: "draft", source: "ai",
     rent_basis: basis,
     rent_basis_label: basis === "OTHER" ? (ec.rent_basis_label || null) : null,
-    base_rent_psf: ec.base_rent_psf, opex_psf: ec.opex_psf, size_sf: ec.size_sf,
-    term_months: ec.term_months, annual_escalation_pct: ec.annual_escalation_pct,
-    free_rent_months: ec.free_rent_months, ti_psf: ec.ti_psf,
+    base_rent_psf: numOrNull(ec.base_rent_psf), opex_psf: numOrNull(ec.opex_psf), size_sf: numOrNull(ec.size_sf),
+    term_months: numOrNull(ec.term_months) == null ? null : Math.round(ec.term_months),
+    annual_escalation_pct: numOrNull(ec.annual_escalation_pct),
+    free_rent_months: numOrNull(ec.free_rent_months), ti_psf: numOrNull(ec.ti_psf),
     summary: noteBits.join("\n"), created_by: user.id
   };
   // sb.rest RESOLVES on a non-2xx PostgREST reply — it never throws — so a
@@ -236,7 +250,8 @@ exports.handler = async (event) => {
   });
   if (!ins.ok) {
     console.log("ai-extract: round insert failed:", ins.text);
-    await logFail("round insert rejected: " + (ins.text || ins.status), { dealId: dealId, proposalId: proposalId });
+    // failRound logs to bd_job_runs AND leaves a visible note round for the broker
+    await failRound(dealId, proposalId, user.id, "the extracted round couldn't be saved (" + String(dbMsg(ins)).slice(0, 160) + ")");
     return { statusCode: 200, body: "save failed" };
   }
 

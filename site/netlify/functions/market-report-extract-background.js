@@ -120,8 +120,17 @@ async function extractWithClaude(input) {
     err.status = res.status;
     throw err;
   }
+  if (!data || typeof data !== "object") throw new Error("The AI service sent back an unreadable reply — try again.");
   if (data.stop_reason === "refusal") throw new Error("The model's safety system declined this request.");
   const textBlock = (data.content || []).filter((b) => b.type === "text")[0];
+  if (data.stop_reason === "max_tokens") {
+    // a cut-off reply is usually still a complete object when only trailing
+    // chatter was lost — use it if it parses, otherwise say so plainly
+    try { if (textBlock && textBlock.text) return parseJSONLoose(textBlock.text); } catch (e) { /* fall through */ }
+    const err = new Error("The document was too long to read in one go.");
+    err.friendly = true;
+    throw err;
+  }
   if (!textBlock || !textBlock.text) throw new Error("No extraction returned.");
   return parseJSONLoose(textBlock.text);
 }
@@ -129,23 +138,60 @@ async function extractWithClaude(input) {
 // Prompted JSON instead of structured outputs — tolerate the usual wrappers:
 // markdown fences, a sentence before/after the object. normalizeReport() in
 // the browser does the per-field coercion; this only has to find the object.
+// Takes the FIRST balanced {...} (string-aware), so a closing sentence that
+// happens to contain "}" can't be glued onto the object.
 function parseJSONLoose(text) {
   let t = String(text || "").trim();
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fence) t = fence[1].trim();
-  const a = t.indexOf("{"), b = t.lastIndexOf("}");
-  if (a < 0 || b <= a) throw new Error("No JSON object in the reply.");
-  return JSON.parse(t.slice(a, b + 1));
+  if (fence && fence[1].indexOf("{") >= 0) t = fence[1].trim();
+  const a = t.indexOf("{");
+  if (a < 0) throw new Error("No JSON object in the reply.");
+  let depth = 0, inStr = false, esc = false, end = -1;
+  for (let i = a; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === "{") depth++;
+    else if (c === "}") { depth--; if (depth === 0) { end = i; break; } }
+  }
+  if (end < 0) throw new Error("The reply was cut off before the JSON finished.");
+  return JSON.parse(t.slice(a, end + 1));
+}
+
+// Postgres text/jsonb can't hold U+0000 (a PDF's stray NUL makes the whole
+// PATCH fail), so strip it from every string in the result.
+function stripNul(v) {
+  if (typeof v === "string") return v.replace(/\u0000/g, "");
+  if (Array.isArray(v)) return v.map(stripNul);
+  if (v && typeof v === "object") { const o = {}; Object.keys(v).forEach((k) => { o[stripNul(k)] = stripNul(v[k]); }); return o; }
+  return v;
 }
 
 // Write the job's outcome back to the row (service_role). Always clears the
 // staged PDF so multi-MB blobs don't linger. The browser polls this row.
+// Checks the write: sb.rest resolves on a non-2xx reply, and a job row left
+// 'queued' means the browser spins forever. If the result itself is rejected,
+// fall back to marking the job 'error' so the broker sees a failure.
 async function finishJob(jobId, patch) {
-  await sb.rest("market_report_extracts?id=eq." + encodeURIComponent(jobId), {
+  const send = (p) => sb.rest("market_report_extracts?id=eq." + encodeURIComponent(jobId), {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-    body: JSON.stringify(Object.assign({ pdf_b64: null, src_text: null }, patch))
+    body: JSON.stringify(stripNul(Object.assign({ pdf_b64: null, src_text: null }, p)))
   });
+  let r;
+  try { r = await send(patch); } catch (e) { r = { ok: false, text: e.message }; }
+  if (r.ok) return true;
+  console.log("market-report-extract: job update rejected:", r.status, r.text);
+  if (patch.status === "error") return false;
+  try {
+    r = await send({ status: "error", result: null, error: "The report was read but the result couldn't be saved (" + (() => { try { return JSON.parse(r.text).message || r.text; } catch (e) { return r.text || ("HTTP " + r.status); } })().slice(0, 160) + "). Try again." });
+  } catch (e) { r = { ok: false }; }
+  return false;
 }
 
 // Background function: Netlify replies 202 to the caller before this runs, so
@@ -155,23 +201,34 @@ exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  const user = await sb.userFromToken(body.token);   // broker must be signed in — internal research library
-  if (!user) { console.log("market-report-extract: unauthorized"); return { statusCode: 401, body: "unauthorized" }; }
-
   const jobId = String(body.jobId || "");
   if (!/^[0-9a-f-]{36}$/i.test(jobId)) { console.log("market-report-extract: bad jobId"); return { statusCode: 400, body: "bad jobId" }; }
 
+  // Broker-only (internal research library): clients have logins too.
+  const user = await sb.brokerFromToken(body.token);
+  if (!user) {
+    console.log("market-report-extract: unauthorized");
+    // The job id is known, so mark the job (only if still queued — never
+    // overwrite a finished one) instead of leaving the browser polling forever.
+    try {
+      await sb.rest("market_report_extracts?id=eq." + encodeURIComponent(jobId) + "&status=eq.queued", {
+        method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+        body: JSON.stringify({ status: "error", error: "Your session expired before the report could be read — sign in again and re-import.", pdf_b64: null, src_text: null })
+      });
+    } catch (e) { /* best-effort */ }
+    return { statusCode: 401, body: "unauthorized" };
+  }
+
   // Load the staged job row (service_role bypasses RLS, so verify ownership:
   // the row's org must be the caller's org — same defense-in-depth as deal fns).
-  let job = null, profile = null;
+  let job = null;
   try {
     const r = await sb.rest("market_report_extracts?id=eq." + encodeURIComponent(jobId) + "&select=id,org_id,filename,pdf_b64,src_text,status&limit=1");
     job = r.data && r.data[0];
-    const p = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
-    profile = p.data && p.data[0];
   } catch (e) { /* handled below */ }
   if (!job) { console.log("market-report-extract: job not found", jobId); return { statusCode: 404, body: "no job" }; }
-  if (!profile || !profile.org_id || profile.org_id !== job.org_id) {
+  // Another firm's job: don't touch it (not even to mark it failed).
+  if (!user.org_id || user.org_id !== job.org_id) {
     console.log("market-report-extract: job/org mismatch");
     return { statusCode: 403, body: "forbidden" };
   }
@@ -189,17 +246,17 @@ exports.handler = async (event) => {
     result = await extractWithClaude({ pdfB64: pdfB64 || null, text: text || null, filename: job.filename });
   } catch (e) {
     console.log("market-report-extract: extraction failed:", e.message);
-    await finishJob(jobId, { status: "error", error: friendlyAnthropicError(e.message, e.status) });
+    await finishJob(jobId, { status: "error", error: e.friendly ? e.message : friendlyAnthropicError(e.message, e.status) });
     return { statusCode: 200, body: "extract failed" };
   }
 
-  if (!result || (!result.brokerage && !result.market && result.avgAskingRate == null && result.vacancyPct == null)) {
+  if (!result || typeof result !== "object" || Array.isArray(result) || (!result.brokerage && !result.market && result.avgAskingRate == null && result.vacancyPct == null)) {
     await finishJob(jobId, { status: "error", error: "No market statistics found in that document — is it a brokerage quarterly market report?" });
     return { statusCode: 200, body: "no stats" };
   }
 
   console.log("market-report-extract: parsed", result.brokerage || "?", result.market || "?",
     "Q" + (result.quarter || "?"), result.year || "?", "from", job.filename || "(pasted text)");
-  await finishJob(jobId, { status: "done", result: result });
-  return { statusCode: 200, body: "ok" };
+  const saved = await finishJob(jobId, { status: "done", result: result, error: null });
+  return { statusCode: 200, body: saved ? "ok" : "save failed" };
 };

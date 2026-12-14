@@ -27,9 +27,10 @@ async function callClaude(system, messages) {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data && data.error && data.error.message) || ("Anthropic HTTP " + res.status));
-  if (data && data.stop_reason === "refusal") throw new Error("The model declined this request.");
-  const t = (data.content || []).filter((b) => b.type === "text")[0];
-  return (t && t.text) ? t.text : "(no response)";
+  if (!data || typeof data !== "object") throw new Error("The assistant sent back an unreadable reply. Try again.");
+  if (data.stop_reason === "refusal") throw new Error("The model declined this request.");
+  const text = (data.content || []).filter((b) => b && b.type === "text" && b.text).map((b) => b.text).join("\n");
+  return { text: text, cutOff: data.stop_reason === "max_tokens" };
 }
 
 function fmtRound(r) {
@@ -122,26 +123,54 @@ const ACTIONS_DOC =
   "'label' is the short confirmation the broker sees (e.g. 'Add task: Call Savannah (due Jul 1)'). Only propose an action the broker clearly asked for or agreed to. Omit the block entirely when no action is needed. Never wrap the block in code fences. Never invent an id — only use task_id/step_id/proposal_id/deal_id values shown in the context.\n" +
   "add_task and add_clip work ANY time, even with no deal open — add_task creates a to-do for the broker; add_clip files an article/note into the BD newsletter clip bucket (propose it when the broker says things like 'add this to the newsletter', 'clip this', or 'save this for the monthly report'). If a task clearly relates to a deal in the context, set params.deal_id to that deal's deal_id to link it; otherwise leave it off. The OTHER actions each need a specific deal open in context; if none is open, ask the broker to open that deal first.\n" +
   "Allowed actions:\n" +
-  "- add_task: params {title (required), due_date 'YYYY-MM-DD' (optional), priority 'low'|'normal'|'high' (optional), deal_id (optional — a deal_id from context)}\n" +
+  "- add_task: params {title (required), due_date 'YYYY-MM-DD' (optional — always a real calendar date, never 'next Friday'), priority 'low'|'normal'|'high' (optional), deal_id (optional — a deal_id from context)}\n" +
   "- add_clip: params {title (short headline for the clip), url (optional link), note (optional — the broker's take, quoted or paraphrased from what they said)}\n" +
   "- complete_task: params {task_id}\n" +
   "- set_step_status: params {step_id, status 'done'|'active'|'pending'|'na'}  (use 'done' to check a step off)\n" +
   "- set_stage: params {stage 'needs'|'touring'|'evaluating'|'proposals'|'negotiation'|'executed'|'dead'}\n" +
   "- update_commission: params {commission_amount, commission_pct, commission_status 'pending'|'invoiced'|'paid', deal_value}  (include only the fields being set)\n" +
-  "- add_round: params {proposal_id, from_party 'tenant'|'landlord', rent_basis 'FSG'|'MG'|'IG'|'NNN'|'NN'|'N'|'GROSS'|'ABS'|'OTHER', base_rent_psf ($/SF per MONTH), opex_psf ($/SF per MONTH), size_sf, term_months, annual_escalation_pct, free_rent_months, ti_psf, summary}  (include the numbers the broker gave; omit unknowns)\n" +
+  "- add_round: params {proposal_id, from_party 'tenant'|'landlord', rent_basis 'FSG'|'MG'|'IG'|'NNN'|'NN'|'N'|'GROSS'|'ABS'|'OTHER', base_rent_psf ($/SF per MONTH), opex_psf ($/SF per MONTH), size_sf, term_months, annual_escalation_pct, free_rent_months, ti_psf, summary}  (include the numbers the broker gave; omit unknowns). base_rent_psf and opex_psf are dollars per square foot per MONTH; if the broker states a yearly rate (\"per year\", \"/yr\", \"annually\", or an office rate above about $15/SF with no period given), divide it by 12. Numbers as plain numbers (5.25, not \"$5.25/SF\"); term_months in months (5 years = 60).\n" +
   "- open_model: params {} — opens the interactive occupancy/financial model for the current deal (it is already auto-populated from the deal's proposals + lease abstract, so you don't need to fill anything). Propose this when the broker asks to model, run the numbers, compare the options, see the financial analysis, or 'model stay-vs-go'.";
 
 function okJSON(obj) { return { statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) }; }
+// Van's actions block is model-written, so parse it tolerantly: a single object
+// as well as an array, trailing commas, code fences around it, more than one
+// block, and a block cut off before <<END>> (max_tokens) — which is stripped
+// from the visible text rather than shown to the broker as raw JSON.
+function parseBlock(body) {
+  let t = String(body || "").replace(/```[a-z]*/gi, "").trim();
+  if (!t) return [];
+  t = t.replace(/,\s*([\]}])/g, "$1");          // trailing commas
+  try {
+    const j = JSON.parse(t);
+    return Array.isArray(j) ? j : (j && typeof j === "object" ? [j] : []);
+  } catch (e) { return []; }                     // truncated / malformed → no actions
+}
 function parseActions(text) {
-  const m = text.match(/<<ACTIONS>>([\s\S]*?)<<END>>/);
-  var clean = text.replace(/<<ACTIONS>>[\s\S]*?<<END>>/, "").trim();
-  if (!m) return { clean: text.trim(), actions: [] };
-  var acts = [];
-  try { const j = JSON.parse(m[1].trim()); if (Array.isArray(j)) acts = j; } catch (e) { acts = []; }
-  acts = acts.filter((a) => a && ALLOWED.indexOf(a.type) >= 0 && a.params && typeof a.params === "object")
+  const BLOCK = /<<ACTIONS>>([\s\S]*?)(?:<<END>>|$)/g;
+  let acts = [], m;
+  while ((m = BLOCK.exec(text)) !== null) acts = acts.concat(parseBlock(m[1]));
+  let clean = String(text || "").replace(BLOCK, "").replace(/<<END>>/g, "")
+    .replace(/```[a-z]*\s*```/gi, "")            // fences left empty once the block is gone
+    .trim();
+  const seen = {};
+  acts = acts.filter((a) => a && ALLOWED.indexOf(a.type) >= 0 && a.params && typeof a.params === "object" && !Array.isArray(a.params))
+    .filter((a) => { const k = a.type + JSON.stringify(a.params); if (seen[k]) return false; seen[k] = 1; return true; })
     .slice(0, 5).map((a) => ({ type: a.type, label: String(a.label || a.type).slice(0, 140), params: a.params }));
   if (acts.length && !clean) clean = "Here's what I'll do — confirm below:";
   return { clean: clean, actions: acts };
+}
+
+// "Today" for resolving 'Friday', 'next week': the broker's own calendar date
+// (sent by the browser), else Los Angeles — never UTC, which flips to tomorrow
+// every afternoon Pacific time.
+function laToday() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+function isIsoDate(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + "T00:00:00Z");
+  return !isNaN(d) && d.toISOString().slice(0, 10) === s;
 }
 
 exports.handler = async (event) => {
@@ -167,17 +196,22 @@ exports.handler = async (event) => {
   } catch (e) { ctx = { label: "your work", text: "(context unavailable)" }; }
 
   const history = Array.isArray(body.history)
-    ? body.history.filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string").slice(-6)
+    // an empty turn (e.g. an assistant reply that was only an actions block) is
+    // rejected by the API and would break every later question in the chat
+    ? body.history.filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim()).slice(-6)
     : [];
   const messages = history.concat([{ role: "user", content: question }]);
-  const today = new Date().toISOString().slice(0, 10);
-  const system = SYSTEM + ACTIONS_DOC + "\n\nToday's date is " + today + " (UTC) — use it to resolve 'tomorrow', 'Friday', 'next week', etc. into YYYY-MM-DD." +
+  const today = isIsoDate(body.today) ? body.today : laToday();
+  const system = SYSTEM + ACTIONS_DOC + "\n\nToday's date is " + today + " (the broker's local date, Los Angeles) — use it to resolve 'tomorrow', 'Friday', 'next week', etc. into YYYY-MM-DD." +
     "\n\nCURRENT CONTEXT (" + (ctx.label || "") + "):\n" + (ctx.text || "(none)");
 
   try {
     const raw = await callClaude(system, messages);
-    const parsed = parseActions(raw);
-    return okJSON({ text: parsed.clean, actions: parsed.actions, context: ctx.label });
+    const parsed = parseActions(raw.text);
+    let out = parsed.clean;
+    if (!out) out = raw.text.trim() ? "I couldn't put that together — try asking again." : "(no response)";
+    if (raw.cutOff) out += "\n\n(reply was cut off)";
+    return okJSON({ text: out, actions: parsed.actions, context: ctx.label });
   } catch (e) {
     return okJSON({ error: e.message || "The assistant hit an error. Try again." });
   }
