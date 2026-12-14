@@ -171,7 +171,7 @@
     // entry with both sets of spaces, not two deal properties
     var seenB = {}, merged = [];
     buildings.forEach(function (e) {
-      var k = e.buildingId || (MS ? MS.normalizeAddress(e.address || e.name || "").key : String(e.address || e.name).toLowerCase());
+      var k = e.buildingId || ((MS ? MS.normalizeAddress(e.address || e.name || "").key : String(e.address || e.name).toLowerCase()) + "|" + String(e.city || "").trim().toLowerCase());
       if (k && seenB[k]) { var f = seenB[k]; f.spaces = f.spaces.concat(e.spaces); f.floorPlanPages = f.floorPlanPages.concat(e.floorPlanPages); ["class", "rba", "yearBuilt", "city", "name"].forEach(function (x) { if (f[x] == null && e[x] != null) f[x] = e[x]; }); return; }
       if (k) seenB[k] = e; merged.push(e);
     });
@@ -229,7 +229,7 @@
       // no suite number: key on the floor, then the size, so three unnamed floors
       // stay three spaces instead of collapsing into one
       dedup_key: dedupKey(entry.address || entry.name || "", space.suite != null && String(space.suite).trim() !== "" ? space.suite
-        : (space.floor != null && String(space.floor).trim() !== "" ? "fl" + space.floor : (space.sf != null ? "sf" + space.sf : ""))),
+        : ((space.floor != null && String(space.floor).trim() !== "" ? "fl" + space.floor : "") + (space.sf != null ? "sf" + space.sf : ""))),
       raw: space.raw || null
     };
   }

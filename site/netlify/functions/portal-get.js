@@ -79,7 +79,7 @@ async function companyPayload(orgId, hsCompanyId, clientName) {
     // building so the portal doesn't just say "Tour".
     const tourPropIds = [...new Set((Array.isArray(tours.data) ? tours.data : []).filter((t) => !t.label && t.property_id).map((t) => t.property_id))];
     if (tourPropIds.length) {
-      const tp = await sb.rest("deal_properties?id=in.(" + csv(tourPropIds) + ")&select=id,name");
+      const tp = await sb.rest("deal_properties?id=in.(" + csv(tourPropIds) + ")&client_visible=eq.true&select=id,name");
       const nameById = {}; (Array.isArray(tp.data) ? tp.data : []).forEach((p) => { nameById[p.id] = p.name; });
       tours.data.forEach((t) => { if (!t.label && nameById[t.property_id]) t.label = nameById[t.property_id]; });
     }
