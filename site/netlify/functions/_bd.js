@@ -205,6 +205,15 @@ function planProspectTouches(enrollments, steps, today) {
     var step = done >= last ? null : nextAllowedStep(done, steps, c);
     if (!step) { complete.push(e.id); return; }
 
+    // A step reached by passing over ones this person can't receive keeps its
+    // own place in the calendar: after the day-1 letter, a person with no phone
+    // or email gets the next letter on day 35, not on the skipped call's day 9.
+    // Someone who hasn't received anything yet starts right away instead.
+    if (done > 0 && step.pos > done + 1) {
+      due = addDays(due, Math.max(0, step.day_offset - steps[done].day_offset));
+      if (due.getTime() > today.getTime()) { skipped.push({ id: e.id, why: "waiting for step " + step.pos + " on " + iso(due) }); return; }
+    }
+
     var first = c.first_name || String(c.full_name || "").split(" ")[0] || "";
     var ctx = {
       first_name: first,
@@ -260,10 +269,12 @@ function mailAddress(contact, company, tenancy) {
 
 // Company names as they appear in headlines: legal suffixes dropped.
 function plainCompanyName(name) {
-  return String(name || "").replace(/[,.]/g, " ").replace(/\b(inc|incorporated|llc|l l c|llp|lp|corp|corporation|co|company|ltd|pllc|pc|apc|plc|group|holdings)\b\s*$/i, "").replace(/\s+/g, " ").trim();
+  return String(name || "").replace(/[,.]/g, " ").replace(/\b(inc|incorporated|llc|l l c|llp|lp|corp|corporation|co|company|ltd|pllc|pc|apc|plc)\b\s*$/i, "").replace(/\s+/g, " ").trim();
 }
 
-var NEWS_TRIGGERS = /\b(rais(e|es|ed|ing)|funding|series [a-f]\b|acquir|acquisition|merg(e|er|es|ed)|expan(d|ds|sion|ding)|relocat|headquarter|new office|moves? (to|into)|moving|leas(e|es|ed|ing)|hir(es|ed|ing)|layoffs?|names? .* (ceo|cfo|coo|president)|appoints?|ipo|opens?)/i;
+var NEWS_TRIGGERS = /\b(rais(e|es|ed|ing)|funding|series [a-f]|acquir\w*|acquisition|merg(e|er|es|ed|ing)|expan(d|ds|ded|ding|sion)|relocat\w*|headquarters?|new (office|location|hq)|opens? (a |its |new |an )*(office|headquarters|hq|location)|moves? (to|into)|moving|leas(e|es|ed|ing)|hir(es|ed|ing)|layoffs?|names? .* (ceo|cfo|coo|president)|appoints?|ipo)\b/i;
+// Market chatter about a public company is not a reason to call anyone.
+var NEWS_NOISE = /\b(price target|stock|shares|options|analysts?|outperform|underperform|downgrades?|upgrades?|earnings|dividend|nyse|nasdaq|q[1-4])\b/i;
 
 // Is this headline a real trigger for this company? The plain company name must
 // appear as whole words, and the headline must mention a move, money or people
@@ -272,8 +283,14 @@ function newsMatches(title, companyName) {
   var name = plainCompanyName(companyName);
   if (name.length < 4) return false;
   var esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (!new RegExp("(^|[^a-z0-9])" + esc + "([^a-z0-9]|$)", "i").test(String(title || ""))) return false;
-  return NEWS_TRIGGERS.test(String(title || ""));
+  // feed headlines end in " - Publisher"; the publisher's name is not the story
+  var head = String(title || "").replace(/\s+[-–—|]\s+[^-–—|]{2,60}$/, "");
+  // a one-word name ("Summit", "Capital") turns up in everyone's headlines, so
+  // it only counts when the headline leads with it
+  var one = name.indexOf(" ") < 0;
+  if (!new RegExp((one ? "^" : "(^|[^a-z0-9])") + esc + "([^a-z0-9]|$)", "i").test(head)) return false;
+  if (NEWS_NOISE.test(head)) return false;
+  return NEWS_TRIGGERS.test(head);
 }
 
 // Minimal RSS reader for a news search feed: [{title, url, source, published}].

@@ -208,6 +208,8 @@ ok(pp.rows.length === 0, "a do-not-contact company never gets a touch");
 
 // step 1 done; the call can't be made -> the engine passes over it to the email
 pp = bd.planProspectTouches([enr({ step: 1, contact: { full_name: "Pat Example", first_name: "Pat", work_email: "pat@example.com", do_not_call: true, mobile_phone: "555-0100" } })], P_STEPS, TODAY);
+ok(pp.rows.length === 0, "do-not-call: the email waits for its own day rather than taking the call's");
+pp = bd.planProspectTouches([enr({ step: 1, next_touch_date: "2026-07-17", contact: { full_name: "Pat Example", first_name: "Pat", work_email: "pat@example.com", do_not_call: true, mobile_phone: "555-0100" } })], P_STEPS, TODAY);
 ok(pp.rows.length === 1 && pp.rows[0].touch_type === "email" && pp.rows[0].step === 3, "do-not-call passes over the call to the next deliverable step");
 eq(pp.rows[0].subject, "Acme Staffing Group in Downtown", "email subject is merged");
 
@@ -267,6 +269,33 @@ eq(bd.titleRank(""), 0, "no title ranks last");
 const addrOf = require("../site/netlify/functions/bd-replies.js")._addrOf;
 eq(addrOf("Pat Example <Pat@Example.com>"), "pat@example.com", "From header reduces to a lowercase address");
 eq(addrOf("pat@example.com"), "pat@example.com", "a bare address passes through");
+
+/* ---------- passed-over steps keep their own day ---------- */
+const CAL = bd.DEFAULT_STEPS;   // D1 mail, D9 call, D15 email, D28 email, D35 mail, ...
+// letter done (step 1); no phone and no email -> next deliverable is the D35 letter, 26 days after the call's day
+pp = bd.planProspectTouches([enr({ step: 1, contact: { full_name: "Pat Example" } })], CAL, TODAY);
+ok(pp.rows.length === 0 && /waiting for step 5 on 2026-08-19/.test(pp.skipped[0].why), "a passed-over call does not pull the next letter forward (" + (pp.skipped[0] && pp.skipped[0].why) + ")");
+pp = bd.planProspectTouches([enr({ step: 1, next_touch_date: "2026-06-28", contact: { full_name: "Pat Example" } })], CAL, TODAY);
+ok(pp.rows.length === 1 && pp.rows[0].step === 5 && pp.rows[0].due_date === "2026-07-24", "once that day arrives the letter is drafted");
+// nothing delivered yet and the first steps are blocked -> start right away
+pp = bd.planProspectTouches([enr({ contact: { full_name: "Pat Example", work_email: "pat@example.com", do_not_mail: true } })], CAL, TODAY);
+ok(pp.rows.length === 1 && pp.rows[0].touch_type === "email" && pp.rows[0].due_date === "2026-07-24", "someone who can't get the letter or call starts with the email today");
+
+/* ---------- news: precision ---------- */
+ok(!bd.newsMatches("Acme Staffing Options Spot-On: 120K Contracts Traded, Open Interest Up", "Acme Staffing"), "'Open Interest' is not an office opening");
+ok(!bd.newsMatches("RBC maintains Acme Staffing at Outperform, raises price target to $18", "Acme Staffing"), "analyst chatter is ignored");
+ok(!bd.newsMatches("Acme Staffing opens the first pop-up wrap counter", "Acme Staffing"), "'opens' alone is not a trigger");
+ok(bd.newsMatches("Acme Staffing opens new office in Culver City", "Acme Staffing"), "opening an office is a trigger");
+ok(bd.newsMatches("Acme Staffing appoints Dana Boss as Chief Financial Officer", "Acme Staffing"), "a leadership change is a trigger");
+ok(bd.newsMatches("Acme Staffing expanding to a second floor", "Acme Staffing"), "expanding matches");
+
+/* ---------- news: generic names and publisher tails ---------- */
+ok(!bd.newsMatches("Capital flows as OpenAI weighs options - Reuters", "Capital Group"), "'Capital Group' is not matched by a headline about capital");
+ok(bd.plainCompanyName("Capital Group, Inc.") === "Capital Group", "only legal suffixes are stripped from a name");
+ok(!bd.newsMatches("Investors eye Summit as rival expands", "Summit LLC"), "a one-word name must lead the headline");
+ok(bd.newsMatches("Summit relocates headquarters to Irvine - LA Business Journal", "Summit LLC"), "a one-word name leading the headline counts");
+ok(!bd.newsMatches("Local firm wins award - Acme Staffing Expansion Weekly", "Acme Staffing"), "the publisher's name is not the story");
+ok(!bd.newsMatches("Acme Staffing books a dentist appointment drive", "Acme Staffing"), "'appointment' is not 'appoints'");
 
 console.log(failed ? "\n" + failed + "/" + n + " FAILED" : "\nAll " + n + " assertions passed.");
 process.exit(failed ? 1 : 0);

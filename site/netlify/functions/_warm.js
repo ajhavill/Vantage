@@ -53,10 +53,12 @@ async function markWarm(org, enr, opts) {
       dedup_key: "w:" + enr.id + "|call|" + (opts.key || today)
     }));
   }
+  let queued = 0;
   if (rows.length) {
-    await sb.rest("bd_queue?on_conflict=org_id,dedup_key", {
-      method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify(rows)
+    const ins = await sb.rest("bd_queue?on_conflict=org_id,dedup_key", {
+      method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify(rows)
     });
+    queued = Array.isArray(ins.data) ? ins.data.length : 0;   // what actually landed, not what was tried
   }
   if (opts.touch) {
     await sb.rest("prospect_touches", {
@@ -70,10 +72,10 @@ async function markWarm(org, enr, opts) {
       method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ outreach_status: opts.status === "meeting" ? "meeting" : "responded", last_contact_date: today })
     });
   }
-  return { ok: true, queued: rows.length };
+  return { ok: true, queued: queued };
 }
 
-const ENR_SELECT = "id,org_id,contact_id,company_id,tenancy_id,status,step,warm," +
+const ENR_SELECT = "id,org_id,contact_id,company_id,tenancy_id,status,step,warm,enrolled_at," +
   "contact:prospect_contacts(full_name,first_name,work_email,mobile_phone,direct_phone,do_not_call)," +
   "company:prospect_companies(name,status)";
 
@@ -93,7 +95,14 @@ async function logRun(org, job, ok, note, counts) {
 async function caller(event) {
   let body = {};
   if (event && event.body) { try { body = JSON.parse(event.body); } catch (e) { body = {}; } }
-  if (body.run === "now") return (await sb.userFromToken(body.token)) ? "manual" : null;
+  if (body.run === "now") {
+    // a signed-in broker of the org the job runs for; not just any login
+    const user = await sb.userFromToken(body.token);
+    if (!user) return null;
+    const pr = await sb.rest("profiles?id=eq." + user.id + "&select=org_id&limit=1");
+    const mine = pr.data && pr.data[0] && pr.data[0].org_id;
+    return mine && mine === (await orgId()) ? "manual" : null;
+  }
   return body.next_run ? "scheduled" : null;
 }
 

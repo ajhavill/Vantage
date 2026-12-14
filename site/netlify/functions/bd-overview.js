@@ -60,8 +60,8 @@ async function prospectProgram(orgId) {
 }
 
 // Latest row per job from bd_job_runs.
-async function jobHealth() {
-  const r = await sb.rest("bd_job_runs?select=job,ok,note,counts,ran_at&order=ran_at.desc&limit=40");
+async function jobHealth(orgId) {
+  const r = await sb.rest("bd_job_runs?org_id=eq." + orgId + "&select=job,ok,note,counts,ran_at&order=ran_at.desc&limit=300");
   const latest = {};
   (r.data || []).forEach((row) => { if (!latest[row.job]) latest[row.job] = row; });
   return latest;
@@ -87,9 +87,9 @@ exports.handler = async (event) => {
   if (!orgId) return { statusCode: 403, body: "no org" };
 
   const [queueR, actR, runs, funnel, spacesFresh, companiesFresh, prospects] = await Promise.all([
-    sb.rest("bd_queue?org_id=eq." + orgId + "&status=eq.pending&select=*&order=due_date.asc,created_at.asc&limit=100"),
-    sb.rest("bd_queue?org_id=eq." + orgId + "&status=neq.pending&select=id,contact_name,company_name,touch_type,step,step_label,status,sent_at,due_date,source&order=updated_at.desc&limit=20"),
-    jobHealth(),
+    sb.rest("bd_queue?org_id=eq." + orgId + "&status=in.(pending,failed)&select=*&order=due_date.asc,created_at.asc&limit=100"),
+    sb.rest("bd_queue?org_id=eq." + orgId + "&status=in.(sent,done,skipped)&select=id,contact_name,company_name,touch_type,step,step_label,status,sent_at,due_date,source&order=updated_at.desc&limit=20"),
+    jobHealth(orgId),
     hubspotFunnel().catch(() => ({ connected: hub.configured(), options: [], error: "funnel failed" })),
     probe("market_spaces?select=created_at&order=created_at.desc&limit=1", "created_at"),
     probe("tenant_companies?select=updated_at&order=updated_at.desc&limit=1", "updated_at"),
