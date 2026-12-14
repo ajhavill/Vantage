@@ -365,7 +365,7 @@
   // ---- passcode gate ----
   function unlock(){
     var btn=document.getElementById('gateBtn'), err=document.getElementById('gateErr');
-    pass=document.getElementById('gatePass').value;
+    pass=(document.getElementById('gatePass').value||'').trim();
     if(!pass){ err.textContent='Enter the passcode.'; return; }
     btn.disabled=true; btn.textContent='Checking…'; err.textContent='';
     fetch('/.netlify/functions/get-package',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug:slug,passcode:pass})})
@@ -523,7 +523,7 @@
         avT+fps+
         (b.read?'<p class="pd-read">'+esc(b.read)+'</p>':'')+'</div>';
     }).join('');
-    var foot='<div class="pd-foot">Amenity scores reflect live Google Places data near each building. Available suites and asking rents are illustrative — We will confirm current terms.</div>';
+    var foot='<div class="pd-foot">Amenity scores reflect live Google Places data near each building. Available suites and asking rents are illustrative; we will confirm current terms.</div>';
     document.getElementById('printDoc').innerHTML=cover+blocks+foot;
   }
   function wireNav(){

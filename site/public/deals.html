@@ -4832,7 +4832,11 @@ window.DF = (function(){
         body:JSON.stringify({token:token, email:email, fullName:name||undefined, hsCompanyId:d.hs_company_id, clientName:d.client_name||undefined})});
       var out=await res.json().catch(function(){return {};});
       if(!res.ok) throw new Error(out.error||('Error '+res.status));
-      openPortal(_ptDealId);
+      await openPortal(_ptDealId);
+      var okEl=$('pt_ok');
+      if(okEl) okEl.textContent = out.invited ? ('Invite emailed to '+email+'.')
+        : out.resent ? (email+' already has a login. Access granted and a set-password link emailed.')
+        : (email+' already has a login. Access granted; no email went out (they can sign in to the portal as usual).');
     }catch(e){ $('pt_err').textContent=e.message; b.disabled=false; b.textContent='✉ Invite'; }
   }
 

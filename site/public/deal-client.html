@@ -209,7 +209,7 @@
           return (e&&sf)?Math.round(e.costPerSF*sf):null;
         })),
         [],
-        ['Net effective rent normalizes each proposal to one $/SF/mo (gross-equivalent), accounting for rent structure, escalations, free rent, and TI allowance over the term. Prepared for you']
+        ['Net effective rent normalizes each proposal to one $/SF/mo (gross-equivalent), accounting for rent structure, escalations, free rent, and TI allowance over the term.']
       ];
       var ws=XLSX.utils.aoa_to_sheet(aoa);
       ws['!cols']=[{wch:28}].concat(cols.map(function(){ return {wch:22}; }));
@@ -283,7 +283,7 @@
       var lc=function(l,v){ return '<div class="la-cell"><div class="la-l">'+l+'</div><div class="la-v">'+v+'</div></div>'; };
       var lkds=(la.key_dates&&la.key_dates.length)?la.key_dates:[];
       html+='<div class="cv-sec"><div class="cv-sec-h">Your lease — key terms</div><div class="la-card">'
-        + ((la.tenant_name||la.landlord_name)?'<div class="la-parties">'+esc(la.tenant_name||'')+(la.landlord_name?' &nbsp;·&nbsp; Landlord: '+esc(la.landlord_name):'')+'</div>':'')
+        + ((la.tenant_name||la.landlord_name)?'<div class="la-parties">'+[la.tenant_name?esc(la.tenant_name):'', la.landlord_name?'Landlord: '+esc(la.landlord_name):''].filter(Boolean).join(' &nbsp;·&nbsp; ')+'</div>':'')
         + '<div class="la-grid">'
         + lc('Premises', esc(la.premises||'—'))
         + lc('Size', la.size_sf==null?'—':Number(la.size_sf).toLocaleString()+' SF')
@@ -348,7 +348,7 @@
       html+='<div class="cv-empty">Your broker hasn’t shared any buildings or proposals yet. Check back soon.</div>';
     }
 
-    html+='<div class="cv-disc">Net effective rent normalizes each proposal to one $/SF/mo (gross-equivalent), accounting for the rent structure, escalations, free rent, and tenant-improvement allowance, spread over the lease term — so different deal structures can be compared fairly. Figures are estimates for comparison and are subject to the final executed lease. Prepared for you</div>';
+    html+='<div class="cv-disc">Net effective rent normalizes each proposal to one $/SF/mo (gross-equivalent), accounting for the rent structure, escalations, free rent, and tenant-improvement allowance, spread over the lease term — so different deal structures can be compared fairly. Figures are estimates for comparison and are subject to the final executed lease.</div>';
     $('cvView').innerHTML=html;
   }
 
@@ -376,10 +376,12 @@
       + row('Rent structure', sel.map(function(r){ return esc(basisLabel(r.rent_basis,r.rent_basis_label)); }))
       + row('Size', sel.map(function(r){ return '<span class="num">'+(r.size_sf==null?'—':Number(r.size_sf).toLocaleString()+' SF')+'</span>'; }))
       + row('Term', sel.map(function(r){ return '<span class="num">'+fmtTerm(r)+'</span>'; }))
-      + row('Starting rate', sel.map(function(r){ return '<span class="num">'+psf(r.base_rent_psf)+'</span>'; }))
+      + row('Starting rate', sel.map(function(r){ return '<span class="num">'+(r.base_rent_psf==null?'—':psf(r.base_rent_psf)+'/SF/mo')+'</span>'; }))
+      // opex is part of net effective rent; without this row an NNN deal's net effective looks higher than its rate for no reason
+      + (sel.some(function(r){ return r.opex_psf!=null && Number(r.opex_psf)!==0; }) ? row('Opex / NNN load', sel.map(function(r){ return '<span class="num">'+(r.opex_psf==null?'—':psf(r.opex_psf)+'/SF/mo')+'</span>'; })) : '')
       + row('Annual escalation', sel.map(function(r){ return '<span class="num">'+(r.annual_escalation_pct==null?'—':String(+Number(r.annual_escalation_pct).toFixed(2))+'%')+'</span>'; }))
       + row('Free rent', sel.map(function(r){ return '<span class="num">'+(r.free_rent_months==null?'—':r.free_rent_months+' mo')+'</span>'; }))
-      + row('TI allowance', sel.map(function(r){ return '<span class="num">'+(r.ti_psf==null?'—':psf(r.ti_psf))+'</span>'; }))
+      + row('TI allowance', sel.map(function(r){ return '<span class="num">'+(r.ti_psf==null?'—':psf(r.ti_psf)+'/SF')+'</span>'; }))
       + '<tr class="ne"><td class="rl">Net effective rent</td>'+neCells+'</tr>';
 
     return '<div class="cmpwrap"><table class="cmp"><thead><tr><th class="rl"></th>'+headCells+'</tr></thead><tbody>'+body+'</tbody></table></div>'
@@ -397,9 +399,10 @@
       .then(function(r){
         if(r.status===200){ render(r.d); track('open'); return; }
         if(r.status===401){ location.href='portal.html'; return; }
+        $('gateMsg').innerHTML='<a href="portal.html">Back to your portal</a>';
         $('gateErr').textContent=(r.d&&r.d.error)||'Could not open this deal.';
       })
-      .catch(function(){ $('gateErr').textContent='Network error — please refresh.'; });
+      .catch(function(){ $('gateMsg').innerHTML='<a href="portal.html">Back to your portal</a>'; $('gateErr').textContent='Network error — please refresh.'; });
   }
 
   $('gateBtn').addEventListener('click',unlock);

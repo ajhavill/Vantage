@@ -52,11 +52,12 @@ exports.handler = async (event) => {
 
     let deal = null;
     try {
-      const r = await sb.rest("deals?slug=eq." + encodeURIComponent(slug) + "&select=id,passcode_hash,salt&limit=1");
+      const r = await sb.rest("deals?slug=eq." + encodeURIComponent(slug) + "&select=id,passcode_hash,salt,stage&limit=1");
       if (r.ok && r.data && r.data[0]) deal = r.data[0];
     } catch (e) { /* leave null */ }
     if (!deal || !deal.passcode_hash || !deal.salt) return json(200, { ok: false });
     if (!body.passcode || !safeEq(hashPass(body.passcode, deal.salt), deal.passcode_hash)) return json(200, { ok: false });
+    if (deal.stage === "dead") return json(200, { ok: false });
     dealId = deal.id;
   }
 

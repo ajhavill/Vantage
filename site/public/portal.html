@@ -169,7 +169,7 @@
   function gateSignIn(msg){
     $('gate').style.display='flex';
     $('gateBody').innerHTML='<h1>Sign in to your portal</h1>'
-      +'<p>'+(msg||'Your leasing updates, proposals, tour schedule, and documents — shared with you')+'</p>'
+      +'<p>'+(msg||'Your leasing updates, proposals, tour schedule, and documents, shared with you.')+'</p>'
       +'<label for="gEmail">Email</label><input id="gEmail" type="email" autocomplete="email" placeholder="you@company.com">'
       +'<label for="gPass">Password</label><input id="gPass" type="password" autocomplete="current-password" placeholder="••••••••">'
       +'<button class="pri" id="gBtn">Sign in</button>'
@@ -367,7 +367,7 @@
       }
     });
 
-    html+='<div class="pt-disc">This portal is private to you and your team. Figures shown are estimates for comparison and are subject to final executed documents. Prepared for you</div>';
+    html+='<div class="pt-disc">This portal is private to you and your team. Figures shown are estimates for comparison and are subject to final executed documents.</div>';
     $('ptView').innerHTML=html;
   }
 

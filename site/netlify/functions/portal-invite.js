@@ -124,5 +124,25 @@ exports.handler = async (event) => {
     return json(500, { error: "Could not save the access grant" + hint + ": " + (up.text || up.status) });
   }
 
-  return json(200, { ok: true, invited: invited, email: email });
+  // Someone who already has a login gets no new invite email. If they never set a
+  // password (their first link expired), send them a set-password link instead.
+  let resent = false;
+  if (!invited) {
+    try {
+      const base = process.env.SUPABASE_URL.replace(/\/+$/, "");
+      const adm = { apikey: process.env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + process.env.SUPABASE_SERVICE_ROLE_KEY };
+      const ur = await fetch(base + "/auth/v1/admin/users/" + encodeURIComponent(target.id), { headers: adm });
+      const au = ur.ok ? await ur.json() : null;
+      // only someone who has never signed in needs a fresh link
+      if (au && !au.last_sign_in_at) {
+      const rr = await fetch(process.env.SUPABASE_URL.replace(/\/+$/, "") + "/auth/v1/recover?redirect_to=" + encodeURIComponent(siteUrl(event) + "/portal.html"), {
+        method: "POST",
+        headers: { apikey: process.env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + process.env.SUPABASE_SERVICE_ROLE_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email })
+      });
+      resent = rr.ok;
+      }
+    } catch (e) { resent = false; }
+  }
+  return json(200, { ok: true, invited: invited, resent: resent, email: email });
 };
