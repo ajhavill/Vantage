@@ -44,9 +44,15 @@ const addrOf = warm.addrOf;
 
 // true when any teammate has connected Gmail in the CRM (crm-mail-sync then
 // reads replies). A missing table (the CRM isn't installed) means no.
+// The old shared inbox steps aside only when that same inbox is connected in the
+// CRM (then crm-mail-sync reads it). Replies to emails sent through Resend still
+// land in the shared inbox, so it keeps being read until then.
 async function crmMailboxesConnected(org) {
-  const r = await sb.rest("crm_mailboxes?org_id=eq." + org + "&status=eq.connected&select=id&limit=1");
-  return r.ok && Array.isArray(r.data) && r.data.length > 0;
+  const shared = String(process.env.RESEND_FROM || process.env.EMAIL_FROM || "").toLowerCase();
+  const m = shared.match(/[a-z0-9._%+-]+@[a-z0-9.-]+/);
+  if (!m) return false;
+  const r = await sb.rest("crm_mailboxes?org_id=eq." + org + "&status=eq.connected&select=address");
+  return r.ok && Array.isArray(r.data) && r.data.some((x) => String(x.address || "").toLowerCase() === m[0]);
 }
 
 exports.handler = async (event) => {

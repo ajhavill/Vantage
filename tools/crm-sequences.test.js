@@ -495,8 +495,14 @@ function decodeRaw(raw) { return Buffer.from(String(raw).replace(/-/g, "+").repl
 
   /* ---------- the old single-mailbox reader steps aside ---------- */
   seed();
-  const brOut = JSON.parse((await bdReplies.handler({ body: JSON.stringify({ next_run: "x" }) })).body);
-  ok(brOut.ok && /connected Gmail/.test(brOut.skipped || ""), "bd-replies steps aside once anyone has connected Gmail in the CRM");
+  const prevFrom = process.env.RESEND_FROM;
+  process.env.RESEND_FROM = "Outreach <shared-inbox@example.com>";
+  let brOut = JSON.parse((await bdReplies.handler({ body: JSON.stringify({ next_run: "x" }) })).body);
+  ok(!/connected Gmail/.test(brOut.skipped || ""), "bd-replies keeps reading the shared inbox while that inbox isn't connected in the CRM");
+  DB.crm_mailboxes[0].address = "shared-inbox@example.com";
+  brOut = JSON.parse((await bdReplies.handler({ body: JSON.stringify({ next_run: "x" }) })).body);
+  ok(brOut.ok && /connected Gmail/.test(brOut.skipped || ""), "…and steps aside once the shared inbox itself is connected in the CRM");
+  if (prevFrom === undefined) delete process.env.RESEND_FROM; else process.env.RESEND_FROM = prevFrom;
 
   /* ---------- Calendar ---------- */
   seed(); person(1, { contact: { work_email: "pat@acme.test", email_key: "pat@acme.test" } });

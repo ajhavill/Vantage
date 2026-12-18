@@ -403,6 +403,15 @@ process.on("beforeExit", () => {
     rs = await Promise.all([call({ action: "send_all" }), call({ action: "send_all" }), call({ action: "send", id: "a2" })]);
     eq(emails, 3, "overlapping Approve-alls plus a single send: each email goes out once");
     ok(["a1", "a2", "a3"].every((id) => rows[id].status === "sent"), "all three Approve-all rows end up sent");
+
+    // 20 waiting emails for people no longer active (paused): the UI's loop must end
+    emails = 0;
+    for (let i = 0; i < 20; i++) mk("p" + i, { source: "cadence", enrollment_id: "pz" + i });
+    let tried = [], passes = 0, res;
+    do { res = await call({ action: "send_all", tried: tried }); (res.failed || []).forEach((f) => tried.push(f.id)); passes++; }
+    while (res.remaining > 0 && passes < 10);
+    ok(passes <= 3 && res.remaining === 0, "Approve-all ends even when many waiting emails belong to paused people (passes: " + passes + ")");
+    ok(emails === 0 && Object.keys(rows).filter((k) => k[0] === "p").every((k) => rows[k].status === "pending"), "…sends none of them and leaves them waiting");
   } finally {
     globalThis.fetch = saved.fetch;
     if (saved.key === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = saved.key;

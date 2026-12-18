@@ -62,8 +62,8 @@ exports.handler = async (event) => {
   // back `started` (from the first call), and a row that failed after that
   // moment is left for the broker instead of being retried in a loop.
   if (action === "send_all") {
-    const mailbox = await outreach.mailboxFor(user.id);
-    const problem = mailbox ? null : outreach.resendProblem();
+    const myBox = await outreach.mailboxFor(user.id);
+    const problem = myBox ? null : outreach.resendProblem();
     if (problem) return okJSON({ error: problem });
     const started = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(String(body.started || "")) ? String(body.started) : new Date().toISOString();
     const base = "bd_queue?org_id=eq." + orgId + "&touch_type=eq.email&source=eq.cadence&select=*&order=due_date.asc&limit=100";
@@ -84,10 +84,36 @@ exports.handler = async (event) => {
       const live = {}; (er.ok && Array.isArray(er.data) ? er.data : []).forEach((e) => { live[e.id] = true; });
       retry = er.ok ? retry.filter((r) => live[r.enrollment_id]) : [];
     }
-    const all = (pendR.data || []).concat(retry);
+    // a pending row this Approve-all already tried (e.g. its person is paused) is
+    // not offered again, so the UI's loop always ends
+    const all = (pendR.data || []).filter((r) => !tried[r.id]).concat(retry);
     const batch = all.slice(0, 15);
     const cache = {}, tokenCache = {};
     let sent = 0; const failed = [];
+    // Gmail: each email goes from its person's OWNER's connected Gmail and takes
+    // a slot of that mailbox's daily cap (the same counter crm-autosend uses).
+    // A person whose owner has no Gmail connected goes by Resend, as before, or
+    // waits when Resend isn't set up. Without the CRM, myBox is null: old path.
+    let boxFor = null, settings = null;
+    if (myBox) {
+      const sr = await sb.rest("crm_settings?org_id=eq." + orgId + "&select=gmail_daily_cap,timezone&limit=1");
+      settings = (sr.ok && Array.isArray(sr.data) && sr.data[0]) || {};
+      const cids = Array.from(new Set(batch.map((r) => r.prospect_contact_id).filter((x) => /^[0-9a-f-]{36}$/i.test(String(x)))));
+      const owners = {};
+      if (cids.length) {
+        const cr = await sb.rest("prospect_contacts?org_id=eq." + orgId + "&id=in.(" + cids.join(",") + ")&select=id,owner_id");
+        (cr.ok && Array.isArray(cr.data) ? cr.data : []).forEach((c) => { owners[c.id] = c.owner_id; });
+      }
+      const boxes = {};
+      boxFor = async (r) => {
+        const o = owners[r.prospect_contact_id] || user.id;
+        if (!(o in boxes)) boxes[o] = o === user.id ? myBox : await outreach.mailboxFor(o);
+        return boxes[o];
+      };
+    }
+    const cap = Math.max(1, Math.min(500, parseInt(settings && settings.gmail_daily_cap, 10) || 50));
+    const day = bd.localClock(new Date(), settings && settings.timezone).today;
+    const full = {};
     for (const r of batch) {
       if (bd.isPlaceholderEmail(r)) {
         if (await claimQueue(r.id, orgId, { status: "failed", error: PLACEHOLDER })) failed.push({ id: r.id, contact: r.contact_name, error: PLACEHOLDER });
@@ -96,9 +122,29 @@ exports.handler = async (event) => {
       // Claimed (as sent) before sending: if another send/Approve-all/autosend
       // got to it first, it is left to that request. Recording the send first
       // also means a run cut off mid-send never sends the email twice.
-      const res = await outreach.sendQueueRow(r, { orgId: orgId, mailbox: mailbox, cache: cache, tokenCache: tokenCache });
+      const mailbox = boxFor ? await boxFor(r) : null;
+      if (boxFor && !mailbox && outreach.resendProblem()) {
+        failed.push({ id: r.id, contact: r.contact_name, error: "This person's owner hasn't connected Gmail yet — it waits for them." });
+        continue;
+      }
+      if (mailbox && full[mailbox.id]) {
+        failed.push({ id: r.id, contact: r.contact_name, error: "That Gmail reached today's limit of " + cap + " — it goes next business day." });
+        continue;
+      }
+      let took = false;
+      const res = await outreach.sendQueueRow(r, {
+        orgId: orgId, mailbox: mailbox, cache: cache, tokenCache: tokenCache,
+        onClaim: mailbox ? async () => {
+          const t = await sb.rest("rpc/crm_take_send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_mailbox: mailbox.id, p_day: day, p_cap: cap }) });
+          took = t.ok && t.data === true;
+          if (!took) full[mailbox.id] = true;
+          return took;
+        } : undefined
+      });
       if (res.ok) { sent++; continue; }
       if (res.busy) continue;
+      if (res.capped || (mailbox && !took && !res.blocked)) { failed.push({ id: r.id, contact: r.contact_name, error: res.error || "That Gmail reached today's limit of " + cap + " — it goes next business day." }); continue; }
+      if (res.sendFailed && took) await sb.rest("rpc/crm_return_send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_mailbox: mailbox.id, p_day: day }) });
       if (res.sendFailed || res.blocked) failed.push({ id: r.id, contact: r.contact_name, error: res.error });
     }
     return okJSON({ ok: true, sent: sent, failed: failed, remaining: Math.max(0, all.length - batch.length), started: started });
