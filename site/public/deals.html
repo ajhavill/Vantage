@@ -1104,7 +1104,8 @@ window.DF = (function(){
     function ensure(uid, name, hsId){
       if(!byKey[uid]){
         var hs=hsId&&hsById[hsId];
-        byKey[uid]={ uid:uid, hs_company_id:hsId||null, name:(name||(hs&&hs.name)||'(unnamed)'), industry:hs?hs.industry:null, city:hs?hs.city:null, inHubspot:!!hsId, deals:[], intakes:[], packages:[], comps:[] };
+        // CRM mode: hs_company_id holds the CRM client key (see clients.js) and crmId links the CRM page
+        byKey[uid]={ uid:uid, hs_company_id:hsId||null, name:(name||(hs&&hs.name)||'(unnamed)'), industry:hs?hs.industry:null, city:hs?hs.city:null, inHubspot:!!hsId&&!_crmMode, crmId:(_crmMode&&hs&&hs.crm_id)||null, crmStatus:(_crmMode&&hs&&hs.status)||null, deals:[], intakes:[], packages:[], comps:[] };
       }
       return byKey[uid];
     }
@@ -1118,6 +1119,8 @@ window.DF = (function(){
     (intakes||[]).forEach(function(it){ ensure(_keyFor(it.hs_company_id,it.company_name), it.company_name, it.hs_company_id).intakes.push(it); });
     (pkgs||[]).forEach(function(p){ if(p.hs_company_id) ensure('hs:'+p.hs_company_id, null, p.hs_company_id).packages.push(p); });
     (comps||[]).forEach(function(cm){ if(cm.tenant) ensure(_keyFor(null,cm.tenant), cm.tenant, null).comps.push(cm); });
+    // CRM installed: every company marked as a current or past client is on the roster, deal or not
+    if(_crmMode) (_companies||[]).forEach(function(co){ if(co.client) ensure('hs:'+co.id, co.name, co.id); });
     // one real client, two cards: fold a name-keyed entry into the HubSpot-linked
     // client of the same name (only when exactly one HubSpot client has that name)
     var hsByName={};
@@ -1229,7 +1232,8 @@ window.DF = (function(){
     var active=c.deals.filter(function(d){ return d.stage!=='dead'; }).length;
     var bits=[];
     if(active) bits.push('<span class="cd-tag on">'+active+' active deal'+(active===1?'':'s')+'</span>');
-    else if(c.deals.length) bits.push('<span class="cd-tag">Past client</span>');
+    else if(c.deals.length || c.crmStatus==='past_client') bits.push('<span class="cd-tag">Past client</span>');
+    else if(c.crmStatus==='active_client') bits.push('<span class="cd-tag">Client</span>');
     var counts=[];
     if(c.deals.length) counts.push(c.deals.length+' deal'+(c.deals.length===1?'':'s'));
     if(c.intakes.length) counts.push(c.intakes.length+' questionnaire'+(c.intakes.length===1?'':'s'));
@@ -1237,11 +1241,18 @@ window.DF = (function(){
     if(c.comps.length) counts.push(c.comps.length+' comp'+(c.comps.length===1?'':'s'));
     var last=c.deals[0]?ago(c.deals[0].updated_at||c.deals[0].created_at):'';
     return '<div class="rost-card" style="cursor:pointer" onclick="DF.openClientDetail(\''+c.key+'\')">'
-      + '<div class="rost-nm">'+esc(c.name)+(c.inHubspot?' <span class="rost-hs">HubSpot</span>':'')+'</div>'
+      + '<div class="rost-nm">'+esc(c.name)+_rosterBadge(c)+'</div>'
       + (meta?'<div class="rost-sub">'+esc(meta)+'</div>':'')
       + '<div class="cd-cardline">'+(bits.join('')||'')+'</div>'
       + '<div class="cd-counts">'+esc(counts.join(' · ')||'Client')+(last?' · '+last:'')+'</div>'
       + '<div class="rost-go" style="margin-top:9px">View client →</div></div>';
+  }
+
+  // The tag beside a client's name: a link to their CRM page once the CRM is
+  // installed, else the original HubSpot marker.
+  function _rosterBadge(c){
+    if(c.crmId) return ' <a class="rost-hs" style="text-decoration:none" href="crm.html#company/'+encodeURIComponent(c.crmId)+'" onclick="event.stopPropagation()" title="Open this company in the CRM">CRM ↗</a>';
+    return c.inHubspot?' <span class="rost-hs">HubSpot</span>':'';
   }
 
   function openClientDetail(key){
@@ -1308,10 +1319,10 @@ window.DF = (function(){
     var meta=[c.industry,c.city].filter(Boolean).join(' · ');
     v.innerHTML=
       '<button class="dsr-back" style="margin-bottom:14px" onclick="DF.showClients()">‹ All clients</button>'
-      + '<div class="dealhead"><div><h1>'+esc2(c.name)+(c.inHubspot?' <span class="rost-hs">HubSpot</span>':'')+'</h1>'
+      + '<div class="dealhead"><div><h1>'+esc2(c.name)+_rosterBadge(c)+'</h1>'
       +   (meta?'<div class="meta">'+esc2(meta)+'</div>':'')
       +   '<div class="meta">'+(active?active+' active deal'+(active===1?'':'s'):'No active deal')+' · '+c.deals.length+' total</div></div>'
-      +   '<div class="dhactions"><button class="act-btn" onclick="DF.rosterStartDeal(\''+c.key+'\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> New deal</button>'
+      +   '<div class="dhactions">'+(c.crmId?'<a class="act-btn" style="text-decoration:none" href="crm.html#company/'+encodeURIComponent(c.crmId)+'">Open in CRM</a>':'')+'<button class="act-btn" onclick="DF.rosterStartDeal(\''+c.key+'\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> New deal</button>'
       +     '<button class="act-btn" onclick="DF.rosterSendQuestionnaire(\''+c.key+'\')">✉ Send questionnaire</button></div>'
       + '</div>'
       + sec('Deals', c.deals.length, dealsHtml)
@@ -1786,9 +1797,12 @@ window.DF = (function(){
     var pkgs=[], portal=[], comps=[];
     try{ pkgs=await q(sb.from('portal_package_links').select('slug,label,created_at').eq('hs_company_id',hsId).order('created_at',{ascending:false})); }catch(e){}
     try{ portal=await q(sb.from('client_access').select('id,active').eq('hs_company_id',hsId)); }catch(e){}
+    var crmId=null;
+    // only once the CRM is known to be installed, so nothing new is fetched before then
+    try{ if(window.__vantageCRM||_companies!==null) await loadCompanies(); if(_crmMode){ var co=(_companies||[]).filter(function(x){ return x.id===hsId; })[0]; if(co) crmId=co.crm_id||null; } }catch(e){}
     if(d.client_name){ try{ comps=await q(sb.from('comps').select('building_name,address,rsf,execution_date,net_effective_rent_psf').ilike('tenant',d.client_name).order('execution_date',{ascending:false}).limit(8)); }catch(e){} }
     if(seq!==_openSeq) return;   // a different deal is on screen now
-    renderClientPanel(d, {pkgs:pkgs||[], portal:portal||[], comps:comps||[]});
+    renderClientPanel(d, {pkgs:pkgs||[], portal:portal||[], comps:comps||[], crmId:crmId});
   }
 
   function renderClientPanel(d, data){
@@ -1817,7 +1831,7 @@ window.DF = (function(){
 
     box.innerHTML =
       '<div class="cl-linkline">Linked to <b>'+esc2(d.client_name||'client')+'</b>'
-      + ' <button class="cl-relink" onclick="DF.clientLinkCompany(\''+d.id+'\')" title="Change the linked HubSpot company">change</button></div>'
+      + ' <button class="cl-relink" onclick="DF.clientLinkCompany(\''+d.id+'\')" title="Change the linked company">change</button>'+(data.crmId?' · <a class="cl-relink" href="crm.html#company/'+encodeURIComponent(data.crmId)+'">open in CRM</a>':'')+'</div>'
       + '<div class="cl-grid">'
       +   '<div class="cl-card"><div class="cl-card-h"><span>Option packages</span></div>'+pHtml+'</div>'
       +   '<div class="cl-card"><div class="cl-card-h"><span>Portal</span></div>'+portalHtml+'</div>'
@@ -1935,7 +1949,7 @@ window.DF = (function(){
   // Link / relink the deal to a HubSpot company (so the client panel populates).
   async function clientLinkCompany(dealId){
     _clcDeal=dealId;
-    openSheet('<h3>Link to a client company</h3><div class="ssub">Connect this deal to a HubSpot company so its questionnaires, packages, and portal access show up here.</div>'
+    openSheet('<h3>Link to a client company</h3><div class="ssub">Connect this deal to '+(_crmOn()?'a company in the CRM':'a HubSpot company')+' so its questionnaires, packages, and portal access show up here.</div>'
       + fld('Company','<input id="clc_co" placeholder="start typing the company name" autocomplete="off" oninput="DF.clientCoSuggest(this.value)" autofocus><div class="sugg" id="clc_sugg"></div>')
       + '<div class="formerr" id="clc_err"></div>'
       + '<div class="srow"><button class="btn" onclick="DF.close()">Close</button></div>');
@@ -1948,7 +1962,7 @@ window.DF = (function(){
     if(val.length<2){ el.innerHTML=''; el.classList.remove('on'); return; }
     if(_companies===null){ loadCompanies().then(function(){ var f=$('clc_co'); clientCoSuggest(f?f.value:val); }); return; }
     _clcList=_companies.filter(function(c){ return (c.name||'').toLowerCase().indexOf(val)>=0; }).slice(0,8);
-    if(!_clcList.length){ el.innerHTML='<div class="sugg-none">No HubSpot match. Add the company in the Clients tab first.</div>'; el.classList.add('on'); return; }
+    if(!_clcList.length){ el.innerHTML='<div class="sugg-none">'+(_crmOn()?'No match in the CRM. Add the company in the CRM first.':'No HubSpot match. Add the company in the Clients tab first.')+'</div>'; el.classList.add('on'); return; }
     el.innerHTML=_clcList.map(function(c,i){ return '<div class="sugg-i" onclick="DF.clientCoPick('+i+')"><span class="sugg-n">'+esc(c.name)+'</span><span class="sugg-a">'+esc(c.industry||'')+(c.city?' · '+esc(c.city):'')+'</span></div>'; }).join('');
     el.classList.add('on');
   }
@@ -2315,7 +2329,7 @@ window.DF = (function(){
     _pickedCompanyId=null;
     openSheet('<h3>New deal</h3><div class="ssub">Start tracking a client from tour through executed lease. Sending the questionnaire kicks off the whole intake — answers come back on the deal.</div>'
       + fld('Client / company name','<input id="f_name" placeholder="e.g. Pico Robertson Partners" autocomplete="off" oninput="DF.companySuggest(this.value)" autofocus><div class="sugg" id="f_csugg"></div>')
-      + '<div id="f_chint" style="font-size:11.5px;color:var(--ink-faint);margin-top:6px">Pick a HubSpot company to link this deal to that client — its questionnaires, proposals &amp; leases then all live on the deal.</div>'
+      + '<div id="f_chint" style="font-size:11.5px;color:var(--ink-faint);margin-top:6px">Pick '+(_crmOn()?'a company from the CRM':'a HubSpot company')+' to link this deal to that client — its questionnaires, proposals &amp; leases then all live on the deal.</div>'
       + '<div class="formerr" id="f_err"></div>'
       + '<div class="srow"><button class="btn" onclick="DF.close()">Cancel</button><button class="btn" id="f_save">Create deal</button><button class="btn pri" id="f_save_q">Create &amp; send questionnaire</button></div>');
     loadCompanies();
@@ -2342,6 +2356,8 @@ window.DF = (function(){
   }
   /* ---------- client ↔ HubSpot company link (for the Clients hub) ---------- */
   var _companies=null, _companiesLoading=null, _csuggList=[], _pickedCompanyId=null;
+  var _crmMode=false;   // true once clients.js answers from the Vantage CRM instead of HubSpot
+  function _crmOn(){ return _crmMode || !!window.__vantageCRM; }
   function loadCompanies(){
     if(_companies!==null) return Promise.resolve(_companies);
     if(_companiesLoading) return _companiesLoading;
@@ -2349,7 +2365,7 @@ window.DF = (function(){
       try{
         var s=await sb.auth.getSession(); var token=s&&s.data&&s.data.session?s.data.session.access_token:null;
         var res=await fetch('/.netlify/functions/clients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token, action:'list'})});
-        var d=await res.json(); _companies=(d&&d.companies)||[];
+        var d=await res.json(); _companies=(d&&d.companies)||[]; _crmMode=!!(d&&d.source==='crm');
       }catch(e){ _companies=[]; }
       return _companies;
     })();
@@ -2362,7 +2378,7 @@ window.DF = (function(){
     if(val.length<2){ el.innerHTML=''; el.classList.remove('on'); return; }
     if(_companies===null){ loadCompanies().then(function(){ var f=$('f_name'); companySuggest(f?f.value:val); }); return; }
     _csuggList=_companies.filter(function(c){ return (c.name||'').toLowerCase().indexOf(val)>=0; }).slice(0,8);
-    if(!_csuggList.length){ el.innerHTML='<div class="sugg-none">No HubSpot match — creates an unlinked client.</div>'; el.classList.add('on'); return; }
+    if(!_csuggList.length){ el.innerHTML='<div class="sugg-none">'+(_crmOn()?'No match in the CRM — creates an unlinked client.':'No HubSpot match — creates an unlinked client.')+'</div>'; el.classList.add('on'); return; }
     el.innerHTML=_csuggList.map(function(c,i){ return '<div class="sugg-i" onclick="DF.companyPick('+i+')"><span class="sugg-n">'+esc(c.name)+'</span><span class="sugg-a">'+esc(c.industry||'')+(c.city?' · '+esc(c.city):'')+'</span></div>'; }).join('');
     el.classList.add('on');
   }
@@ -4896,7 +4912,7 @@ window.DF = (function(){
     var d=deals.filter(function(x){return x.id===dealId;})[0]; if(!d) return;
     _ptDealId=dealId;
     if(!d.hs_company_id){
-      openSheet('<h3>Client portal</h3><div class="ssub">Portal access is keyed to the client company. Link this deal to its HubSpot company first — then invite people by email.</div>'
+      openSheet('<h3>Client portal</h3><div class="ssub">Portal access is keyed to the client company. Link this deal to its '+(_crmOn()?'company':'HubSpot company')+' first — then invite people by email.</div>'
         + fld('Find the client company','<input id="pt_co" placeholder="start typing the company name" autocomplete="off" oninput="DF.portalCoSuggest(this.value)" autofocus><div class="sugg" id="pt_csugg"></div>')
         + '<div class="formerr" id="pt_err"></div>'
         + '<div class="srow"><button class="btn" onclick="DF.close()">Close</button></div>');
@@ -4958,7 +4974,7 @@ window.DF = (function(){
     if(val.length<2){ el.innerHTML=''; el.classList.remove('on'); return; }
     if(_companies===null){ loadCompanies().then(function(){ var f=$('pt_co'); portalCoSuggest(f?f.value:val); }); return; }
     _ptCoList=_companies.filter(function(c){ return (c.name||'').toLowerCase().indexOf(val)>=0; }).slice(0,8);
-    if(!_ptCoList.length){ el.innerHTML='<div class="sugg-none">No HubSpot match. Add the company in the Clients tab first.</div>'; el.classList.add('on'); return; }
+    if(!_ptCoList.length){ el.innerHTML='<div class="sugg-none">'+(_crmOn()?'No match in the CRM. Add the company in the CRM first.':'No HubSpot match. Add the company in the Clients tab first.')+'</div>'; el.classList.add('on'); return; }
     el.innerHTML=_ptCoList.map(function(c,i){ return '<div class="sugg-i" onclick="DF.portalCoPick('+i+')"><span class="sugg-n">'+esc(c.name)+'</span><span class="sugg-a">'+esc(c.industry||'')+(c.city?' · '+esc(c.city):'')+'</span></div>'; }).join('');
     el.classList.add('on');
   }
@@ -6251,5 +6267,7 @@ window.DF = (function(){
   };
 })();
 </script>
+<!-- CRM switch: once the CRM is installed, adds "CRM" to the menu and tucks BD away. Changes nothing before that. -->
+<script src="assets/crm-nav.js"></script>
 </body>
 </html>

@@ -59,6 +59,12 @@
     return new Date(String(d).slice(0, 10) + "T00:00:00").getTime() < t.getTime();
   }
 
+  // The Vantage CRM is installed (crm-nav.js found it, or bd-overview said so):
+  // HubSpot is retired, so the screens below drop their HubSpot wording and
+  // point at the CRM. False before the CRM's SQL has run -> everything as before.
+  function crmOn() { return !!window.__vantageCRM || !!(S.data && S.data.config && S.data.config.crm); }
+  var CRM_LINK = '<a href="crm.html#today">CRM</a>';
+
   /* ---- issue-month helpers ('YYYY-MM') ---- */
   function ymKey(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
   function nextIssueKey() {
@@ -1302,11 +1308,11 @@
     else if (S.view === "plist") loadPlist();
     else if (S.view === "directory") { loadBuildings(); loadScans(); }
     else if (S.view === "prospects") { loadBuildings(); loadScans(); }
-    else if (S.view === "renewals") { loadBuildings(); loadTenants(); }
+    else if (S.view === "renewals") { if (!crmOn()) { loadBuildings(); loadTenants(); } }
     else if (S.view === "newsletter") loadClips();
     else if (S.view === "signals") loadSignals();
     else if (S.view === "proposals") loadProposals();
-    else if (S.view === "program") { loadProgram(); loadTemplates(); loadAssets(); }
+    else if (S.view === "program") { if (!crmOn()) loadProgram(); loadTemplates(); loadAssets(); }
     // Templates shows a summary card for each program, so it needs the steps too.
     else if (S.view === "templates") { loadAssets(); loadTemplates(); }
   }
@@ -1391,7 +1397,7 @@
   window.__bdReloadForce = function () {
     if (S.view === "directory") loadScans(true);
     else if (S.view === "prospects") loadScans(true);
-    else if (S.view === "renewals") loadTenants(true);
+    else if (S.view === "renewals") { if (!crmOn()) loadTenants(true); }
     else if (S.view === "newsletter") loadClips(true);
     else if (S.view === "signals") loadSignals(true);
     else if (S.view === "proposals") loadProposals(true);
@@ -1447,7 +1453,8 @@
     var fresh = (d && d.freshness) || {};
     var sc = (sig && sig.counts) || {};
     return [
-      ["HubSpot", cfg.hubspot ? "ok" : "err", cfg.hubspot ? "connected" : "not connected (set HUBSPOT_PRIVATE_APP_TOKEN)"],
+      crmOn() ? ["CRM", "ok", "installed: companies and people live in the " + CRM_LINK]
+        : ["HubSpot", cfg.hubspot ? "ok" : "err", cfg.hubspot ? "connected" : "not connected (set HUBSPOT_PRIVATE_APP_TOKEN)"],
       ["Email sending", cfg.resend ? "ok" : "err", cfg.resend ? "sends as " + esc(cfg.from || "?") : "Resend not configured"],
       ["Cadence engine", cad ? (cad.ok ? "ok" : "err") : "warn",
         cad ? ("ran " + ago(cad.ran_at) + (cad.counts ? ", drafted " + (cad.counts.drafted || 0) + ", skipped " + (cad.counts.skipped || 0) : "") + (cad.ok ? "" : ", " + esc(cad.note || "failed"))) : "hasn't run yet"],
@@ -1461,7 +1468,8 @@
         ' <a href="#" onclick="__bdRunJob(\'bd-signals\',this);return false">Check now</a>'],
       ["Contact lookup", cfg.lusha ? "ok" : "off", cfg.lusha ? "Lusha connected" : "Lusha not connected"],
       ["Market data", fresh.market_spaces ? "ok" : "warn", fresh.market_spaces ? "spaces updated " + ago(fresh.market_spaces) : "no tracked spaces yet"],
-      ["Pipeline counts", funnel.connected ? (funnel.error ? "warn" : "ok") : "off", funnel.connected ? (funnel.error ? esc(funnel.error) : "live from HubSpot") : "needs HubSpot"]
+      crmOn() ? ["Pipeline counts", "ok", "from your own prospects in the " + CRM_LINK]
+        : ["Pipeline counts", funnel.connected ? (funnel.error ? "warn" : "ok") : "off", funnel.connected ? (funnel.error ? esc(funnel.error) : "live from HubSpot") : "needs HubSpot"]
     ];
   }
 
@@ -1550,7 +1558,7 @@
     }).join("");
     return '<div class="bdc-panel"><div class="bdc-ph"><h3>Pipeline</h3><a href="#" onclick="__bdView(\'' + (f.own ? "plist" : "program") + '\');return false">' + (f.own ? "Prospects" : "Marketing programs") + "</a></div>" +
       '<div class="bdc-pb">' + (f.connected ? (rows || '<div class="bdc-empty">No program statuses found in HubSpot.</div>')
-        : '<div class="bdc-empty">Connect HubSpot to see who is at each stage.</div>') + "</div></div>";
+        : '<div class="bdc-empty">' + (crmOn() ? "Nobody is in a sequence yet." : "Connect HubSpot to see who is at each stage.") + "</div>") + "</div></div>";
   }
 
   function activityHtml(d) {
@@ -2241,7 +2249,8 @@
       return;
     }
 
-    var head = viewHead("Marketing Programs", "The programs we run people through. HubSpot is the control panel — click a name to change their status there.",
+    var head = viewHead("Marketing Programs", crmOn() ? "The programs we run people through. Who is in each one, and starting or stopping them, lives in the CRM."
+      : "The programs we run people through. HubSpot is the control panel — click a name to change their status there.",
       '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
     if (S.programErr === "signin") { el.innerHTML = head + signinCard(); return; }
 
@@ -2254,7 +2263,12 @@
 
     var d = S.program;
     var boardCard;
-    if (!d) {
+    if (crmOn()) {
+      boardCard = '<div class="bdc-card"><div class="bdc-empty">Who is in each sequence, and where they are in it, is in the CRM. ' +
+        '<a href="crm.html#sequences">Open sequences in the CRM →</a></div></div>';
+      el.innerHTML = head + progCard + boardCard;
+      return;
+    } else if (!d) {
       boardCard = '<div class="bdc-card"><div class="bdc-empty">' + (S.programErr ? esc(S.programErr) : "Loading from HubSpot…") + "</div></div>";
     } else if (!d.connected) {
       boardCard = '<div class="bdc-card"><div class="bdc-empty">HubSpot isn’t connected (HUBSPOT_PRIVATE_APP_TOKEN).</div></div>';
@@ -2295,7 +2309,7 @@
       '<select id="bdcFeedKind"><option value="company">Company</option><option value="exec">Exec name</option><option value="topic">Topic</option></select>' +
       '<button class="bdc-btn pri" onclick="__bdAddFeed(this)">+ Add feed</button>' +
       "</div>" +
-      '<input id="bdcFeedCo" placeholder="HubSpot company this watches (optional — defaults to the label for company feeds)" />' +
+      '<input id="bdcFeedCo" placeholder="' + (crmOn() ? "Company" : "HubSpot company") + ' this watches (optional — defaults to the label for company feeds)" />' +
       "</div></div>";
 
     var feeds = S.feeds || [];
@@ -2322,7 +2336,7 @@
       "</div>";
 
     el.innerHTML = head + addCard + feedCard + histCard +
-      '<div class="bdc-note">Rules the watcher lives by: existing HubSpot companies only · max one signal email per company per two weeks · negative news is flagged in the morning summary but never drafted · it loosens or tightens its “interesting” bar based on which drafts you skip.</div>';
+      '<div class="bdc-note">Rules the watcher lives by: ' + (crmOn() ? "companies you already track only" : "existing HubSpot companies only") + ' · max one signal email per company per two weeks · negative news is flagged in the morning summary but never drafted · it loosens or tightens its “interesting” bar based on which drafts you skip.</div>';
   }
 
   /* ---------------- render: templates (the asset library) ---------------- */
@@ -2569,31 +2583,33 @@
       "</tr></thead><tbody>" +
       rows.map(function (r, i) { return scanRowHtml(r, i, a); }).join("") +
       "</tbody></table></div>" +
-      (noDomain ? '<div class="bdc-note">' + noDomain + " selected " + (noDomain === 1 ? "company has" : "companies have") +
+      (noDomain && !crmOn() ? '<div class="bdc-note">' + noDomain + " selected " + (noDomain === 1 ? "company has" : "companies have") +
         " no domain. HubSpot dedupes companies on domain — fill those in before importing, or they'll come in as fresh records every time." : "") +
       "</div>";
 
+    var crm = crmOn();
     var exportCard = '<div class="bdc-card"><h3>Export</h3>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-      '<button class="bdc-btn pri" onclick="__bdExportHS()">⬇ HubSpot companies CSV</button>' +
-      '<button class="bdc-btn" onclick="__bdExportFull()">⬇ Full analysis CSV</button>' +
+      (crm ? "" : '<button class="bdc-btn pri" onclick="__bdExportHS()">⬇ HubSpot companies CSV</button>') +
+      '<button class="bdc-btn' + (crm ? " pri" : "") + '" onclick="__bdExportFull()">⬇ Full analysis CSV</button>' +
       '<button class="bdc-btn dngr" style="margin-left:auto" onclick="__bdDeleteScan(\'' + scan.id + "')\">Delete scan</button>" +
       "</div>" +
-      '<div class="bdc-note">The HubSpot file uses HubSpot\'s own column names, so the importer maps every field on its own — in HubSpot go <em>Data Management → Import → Start an import → Companies</em>, and dedupe on <em>Company Domain Name</em>. Industry is a HubSpot dropdown, so values it doesn\'t recognize get skipped (the text is repeated in the description either way). The full analysis file is the working spreadsheet: rent math, flags, sources, and the notes behind each call.</div>' +
+      (crm ? '<div class="bdc-note">The full analysis file is the working spreadsheet: rent math, flags, sources, and the notes behind each call.</div>'
+        : '<div class="bdc-note">The HubSpot file uses HubSpot\'s own column names, so the importer maps every field on its own — in HubSpot go <em>Data Management → Import → Start an import → Companies</em>, and dedupe on <em>Company Domain Name</em>. Industry is a HubSpot dropdown, so values it doesn\'t recognize get skipped (the text is repeated in the description either way). The full analysis file is the working spreadsheet: rent math, flags, sources, and the notes behind each call.</div>') +
       "</div>";
 
     var unread = Array.isArray(scan.unreadable) ? scan.unreadable : [];
     var unreadCard = unread.length
       ? '<div class="bdc-card"><h3>Couldn\'t read these</h3><div class="bdc-empty">' +
         unread.map(esc).join("<br>") + "</div>" +
-        '<div class="bdc-note">Rather than guess at a blurred name, the scan sets it aside. Re-shoot those lines and run a second scan, or add them by hand in HubSpot.</div></div>'
+        '<div class="bdc-note">Rather than guess at a blurred name, the scan sets it aside. Re-shoot those lines and run a second scan, or add them by hand in ' + (crm ? "the CRM" : "HubSpot") + '.</div></div>'
       : "";
 
     return summary + tbl + exportCard + unreadCard;
   }
 
   function renderDirectory(el) {
-    var head = viewHead("Directory Scan", "Photograph a lobby tenant board. Claude reads every name, researches the companies, and hands back a list that imports straight into HubSpot.",
+    var head = viewHead("Directory Scan", "Photograph a lobby tenant board. Claude reads every name, researches the companies, and hands back a list " + (crmOn() ? "for your prospects." : "that imports straight into HubSpot."),
       '<button class="bdc-btn" onclick="__bdReloadForce()">Refresh</button>');
     if (S.scanErr === "signin") { el.innerHTML = head + signinCard(); return; }
 
@@ -2645,7 +2661,7 @@
       : '<div class="bdc-card"><div class="bdc-empty">No scans yet. Photograph a lobby board and run the first one — every tenant it finds is a prospect for the 10-step program.</div></div>';
 
     el.innerHTML = head + newCard + chips + body +
-      '<div class="bdc-note">What the research can and can\'t do: names and suites come straight off the photo, so those are solid. Everything else — headcount, HQ, who signs the lease — is assembled from the open web, because LinkedIn blocks automated access. Treat LA headcount as an estimate and the rent figures as the arithmetic that follows from it; the confidence column tells you where to double-check before you spend a stamp. Nothing is written to HubSpot from here — you review the list, export it, and import it yourself.</div>';
+      '<div class="bdc-note">What the research can and can\'t do: names and suites come straight off the photo, so those are solid. Everything else — headcount, HQ, who signs the lease — is assembled from the open web, because LinkedIn blocks automated access. Treat LA headcount as an estimate and the rent figures as the arithmetic that follows from it; the confidence column tells you where to double-check before you spend a stamp. ' + (crmOn() ? "" : "Nothing is written to HubSpot from here — you review the list, export it, and import it yourself.") + '</div>';
   }
 
   /* ---------------- render: prospects ---------------- */
@@ -2713,11 +2729,19 @@
     el.innerHTML = head + filters + '<div class="bdc-card"><h3>Showing ' + rows.length + " of " + all.length + "</h3>" + body + "</div>" +
       (unlinked ? '<div class="bdc-note">' + unlinked + " completed scan" + (unlinked === 1 ? " isn't" : "s aren't") +
         " linked to a Vantage building, so " + (unlinked === 1 ? "its" : "their") + " tenants don't reach the Tenants map. Open the scan and pick the building." : "") +
-      '<div class="bdc-note">This list is a lens on your scans, not a second database — edits belong on the scan itself, in Directory Scan. A company with no domain is the one to fix before importing: HubSpot dedupes companies on domain, so a blank one creates a fresh record every time you import.</div>';
+      '<div class="bdc-note">This list is a lens on your scans, not a second database — edits belong on the scan itself, in Directory Scan.' +
+      (crmOn() ? "" : " A company with no domain is the one to fix before importing: HubSpot dedupes companies on domain, so a blank one creates a fresh record every time you import.") + "</div>";
   }
 
   /* ---------------- render: renewal window ---------------- */
   function renderRenewals(el) {
+    if (crmOn()) {
+      el.innerHTML = viewHead("Renewal Window", "Tenants coming up on lease expiration.", "") +
+        '<div class="bdc-card"><div class="bdc-empty">Renewals now live in the CRM: each tenant drops onto the Renewals board on its own, ' +
+        "36 months before expiration for 20,000 SF and up, 24 months for 5,000 to 20,000 SF, and 18 months below that. " +
+        '<a href="crm.html#pipelines">Open pipelines in the CRM →</a></div></div>';
+      return;
+    }
     var head = viewHead("Renewal Window", "Who is inside " + RENEWAL_MONTHS + " months of lease expiration — the moment a tenant-rep conversation is worth starting.",
       '<button class="bdc-btn" onclick="__bdReloadForce()">' + (S.tenLoading ? "Loading…" : "Refresh") + "</button>");
     if (S.tenErr === "signin") { el.innerHTML = head + signinCard(); return; }
@@ -2797,6 +2821,10 @@
     }
     return true;
   }
+  // crm-nav.js says the CRM is installed: redraw if BD is on screen
+  document.addEventListener("vantage:crm", function () {
+    try { var v = $("bdView"); if (v && v.style.display !== "none") render(); } catch (e) { /* next render picks it up */ }
+  });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else if (!boot()) {
     var tries = 0;
