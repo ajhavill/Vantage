@@ -44,7 +44,15 @@ $$;
 -- Admin = org_admin or platform_admin. Firm settings and roles need it.
 create or replace function public.crm_is_admin()
 returns boolean language sql security definer stable set search_path = public as $$
-  select exists(select 1 from public.profiles where id = auth.uid() and role in ('org_admin','platform_admin'));
+  select exists(select 1 from public.profiles where id = auth.uid() and active is not false and role in ('org_admin','platform_admin'));
+$$;
+
+-- A teammate switched off on the Team page loses database access at once, not
+-- just function access: every org-scoped rule goes through current_org().
+-- (Defined here as well as in schema.sql so the rule survives either re-run.)
+create or replace function public.current_org()
+returns uuid language sql security definer stable set search_path = public as $$
+  select org_id from public.profiles where id = auth.uid() and active is not false;
 $$;
 
 -- Everyone on the team (for owner pickers and the Team settings page). Brokers cannot

@@ -18,7 +18,7 @@
 -- 1) Allow the 'client' role on profiles.
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
-  check (role in ('broker','org_admin','platform_admin','client'));
+  check (role in ('broker','org_admin','platform_admin','client','assistant'));
 
 -- 2) Signup trigger: invited clients become role='client' with NO org.
 --    portal-invite sets user_metadata { vantage_role: 'client' } on the invite;

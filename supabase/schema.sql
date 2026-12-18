@@ -50,7 +50,7 @@ update public.profiles set org_id = '00000000-0000-0000-0000-000000000001' where
 update public.profiles set role = 'platform_admin' where role = 'admin';
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
-  check (role in ('broker','org_admin','platform_admin','client'));   -- 'client' kept so a re-run never undoes client-portal.sql
+  check (role in ('broker','org_admin','platform_admin','client','assistant'));   -- 'client' kept so a re-run never undoes client-portal.sql
 create index if not exists profiles_org_idx on public.profiles(org_id);
 
 -- 2) Client packages — a scoped, co-branded shortlist owned by a broker
