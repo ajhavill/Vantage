@@ -128,7 +128,7 @@
 .crm-toast.show{opacity:1;transform:translate(-50%,0)}
 .crm-toast.err{background:#B42318}
 
-@media(max-width:1180px){
+@media(max-width:1500px){
   .crm-top .uemail{display:none}
   .crm-search{flex-basis:200px}
 }
