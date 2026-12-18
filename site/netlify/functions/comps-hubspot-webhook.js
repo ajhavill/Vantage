@@ -1,3 +1,10 @@
+// RETIRED (Dec 18 2026): Havill & Co. replaced HubSpot with the Vantage CRM
+// (crm.html, supabase/crm-core.sql); nothing was ever imported from HubSpot. This
+// file is kept, not deleted, so old data and links keep working. It is inert unless
+// HUBSPOT_PRIVATE_APP_TOKEN is set on the server (and the webhook also refuses every call
+// without HUBSPOT_APP_CLIENT_SECRET); with the env var(s)
+// removed it never calls HubSpot. Do not build on it.
+//
 // Vantage — comps-hubspot-webhook (Netlify Function).
 //
 // HubSpot calls this the moment a deal changes. When a deal is Closed Won AND has

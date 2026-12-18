@@ -7,7 +7,7 @@
 // Contract (matches HANDOFF-deals-to-clients.md and what the hub already calls):
 //   POST { token, hsCompanyId } -> { deals: [{id,name,kind,stage,building,url}] }
 
-const { configured, rest, brokerFromToken } = require("./_sb");
+const { configured, rest, dealBrokerFromToken: brokerFromToken } = require("./_sb");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 

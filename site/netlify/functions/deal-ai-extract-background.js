@@ -165,7 +165,7 @@ exports.handler = async (event) => {
   const dealId = String(body.dealId || ""), proposalId = String(body.proposalId || "");
   const storagePath = String(body.storagePath || ""), pastedText = String(body.text || "").trim();
 
-  const user = await sb.brokerFromToken(body.token);   // broker must be signed in
+  const user = await sb.dealBrokerFromToken(body.token);   // broker must be signed in
   if (!user) { await logFail("unauthorized — broker token rejected", { dealId: dealId }); return { statusCode: 401, body: "unauthorized" }; }
   if (!sb.isUuid(dealId) || !sb.isUuid(proposalId)) { await logFail("missing or malformed deal/proposal id", { dealId: dealId }); return { statusCode: 400, body: "missing fields" }; }
 

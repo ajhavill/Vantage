@@ -144,7 +144,7 @@ exports.handler = async (event) => {
   const dealId = String(body.dealId || ""), proposalId = String(body.proposalId || "");
   if (!sb.isUuid(dealId) || !sb.isUuid(proposalId)) return { statusCode: 400, body: "missing fields" };
 
-  const user = await sb.brokerFromToken(body.token);   // broker must be signed in
+  const user = await sb.dealBrokerFromToken(body.token);   // broker must be signed in
   if (!user) { await logFail("unauthorized — broker token rejected", { dealId: dealId }); return { statusCode: 401, body: "unauthorized" }; }
 
   // defense in depth: service_role bypasses RLS, so verify this broker owns the deal

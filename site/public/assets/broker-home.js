@@ -147,6 +147,7 @@
         statCard("Deals in pipeline", String(active.length), byStageMini(active)) +
         statCard("Open tasks", String(openTasks.length), overdue ? (overdue + " overdue") : "on track") +
       '</div>' +
+      '<div id="bhCrmSlot"></div>' +   // crm-nav.js puts the CRM card here once the CRM is installed (empty otherwise)
       (deals.length ?
         '<div class="bh-grid">' +
           '<div class="bh-panel"><div class="bh-panel-h">What\'s due</div>' +
@@ -158,6 +159,7 @@
         '</div>'
         : '<div class="bh-panel"><div class="bh-empty">No deals yet. <a href="deals.html">Open the pipeline</a> to start tracking a client.</div></div>') +
       '</div>';
+    if (window.VantageCRMNav) { try { window.VantageCRMNav.fillHome(document); } catch (e) { /* Home still shows without the CRM card */ } }
   }
 
   window.renderBrokerHome = renderBrokerHome;

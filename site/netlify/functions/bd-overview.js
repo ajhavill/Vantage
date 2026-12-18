@@ -10,6 +10,10 @@
 // deal-* functions). HubSpot funnel counts are best-effort — if the token is
 // missing or a search fails, the UI shows the section as "not connected".
 //
+// Once the Vantage CRM is installed (rpc crm_installed answers), HubSpot is
+// retired here: no HubSpot call is made, funnel comes back {retired:true}, and
+// config.crm is true so the BD screens point at the CRM instead.
+//
 // Env: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY; optional HUBSPOT_PRIVATE_APP_TOKEN,
 // RESEND_API_KEY, ANTHROPIC_API_KEY (reported in config flags only).
 
@@ -70,6 +74,14 @@ async function hubspotFunnel() {
   return out;
 }
 
+// The CRM tables exist once crm-core.sql has run.
+async function crmInstalled() {
+  try {
+    const r = await sb.rest("rpc/crm_installed", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    return !!(r.ok && r.data);
+  } catch (e) { return false; }
+}
+
 // Who is in the outreach program on Vantage's own prospect roster, by status.
 // enabled=false means the outreach table isn't in this database yet.
 const ENROLL_LABELS = [["active", "In outreach"], ["responded", "Responded"], ["meeting", "Meeting set"],
@@ -128,11 +140,13 @@ exports.handler = async (event) => {
     const k = String(x.due_date || "").slice(0, 10); byDue[k] = (byDue[k] || 0) + 1;
   });
 
+  const crm = await crmInstalled();
   const [queueR, actR, runs, funnel, spacesFresh, companiesFresh, prospects] = await Promise.all([
     sb.rest("bd_queue?org_id=eq." + orgId + "&status=in.(pending,failed)&select=*&order=due_date.asc,created_at.asc&limit=100"),
     sb.rest("bd_queue?org_id=eq." + orgId + "&status=in.(sent,done,skipped)&select=id,contact_name,company_name,touch_type,step,step_label,status,sent_at,due_date,source&order=updated_at.desc&limit=20"),
     jobHealth(orgId),
-    hubspotFunnel().catch(() => ({ connected: hub.configured(), options: [], error: "funnel failed" })),
+    crm ? Promise.resolve({ connected: false, retired: true, options: [] })
+      : hubspotFunnel().catch(() => ({ connected: hub.configured(), options: [], error: "funnel failed" })),
     probe("market_spaces?select=created_at&order=created_at.desc&limit=1", "created_at"),
     probe("tenant_companies?select=updated_at&order=updated_at.desc&limit=1", "updated_at"),
     prospectProgram(orgId, drafted).catch(() => ({ enabled: false, total: 0, dueNow: 0, warm: 0, options: [] }))
@@ -148,7 +162,8 @@ exports.handler = async (event) => {
     prospects: prospects,
     freshness: { market_spaces: spacesFresh, tenant_companies: companiesFresh },
     config: {
-      hubspot: hub.configured(),
+      hubspot: !crm && hub.configured(),
+      crm: crm,
       resend: !!process.env.RESEND_API_KEY,
       from: process.env.RESEND_FROM || process.env.EMAIL_FROM || null,
       anthropic: !!process.env.ANTHROPIC_API_KEY,

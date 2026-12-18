@@ -41,7 +41,6 @@ eq(bd.stepsFrom([]).length, 0, "no rows means no program, not the default one");
 eq(bd.stepsFrom(null).length, 0, "null rows means no program");
 eq(bd.planProspectTouches([{ id: "e0", status: "active", step: 0, next_touch_date: "2026-07-01", contact: { work_email: "a@x.com" } }], [], new Date("2026-07-24T00:00:00Z")),
   { rows: [], skipped: [{ id: "e0", why: "the program has no steps" }], complete: [] }, "an empty program drafts nothing and closes nobody out");
-eq(bd.planTouches([{ id: "h0", properties: { email: "a@x.com", next_touch_date: "2026-07-01" } }], [], new Date("2026-07-24T00:00:00Z")).rows.length, 0, "an empty program drafts nothing from HubSpot either");
 // a blank email step ("+ Add step" left as is) is not a step yet
 steps = bd.stepsFrom([
   { step: 1, day_offset: 1, touch_type: "mail", label: "Letter", body: "" },
@@ -68,18 +67,9 @@ ok(steps[1].day_offset > steps[0].day_offset, "undated row gets a synthesized la
 steps = bd.stepsFrom([{ step: 1, day_offset: 1, touch_type: "carrier-pigeon", label: "?", body: "b" }]);
 eq(steps[0].type, "email", "unknown touch type degrades to email");
 
-/* ---------- isPaused ---------- */
-ok(!bd.isPaused(""), "empty status runs");
-ok(!bd.isPaused("Not started"), "'Not started' runs");
-ok(!bd.isPaused("Active in program"), "'Active in program' runs");
-ok(bd.isPaused("None"), "'None' (not marketed) is excluded");
-ok(bd.isPaused("Contact responded - Positive"), "responded+ pauses");
-ok(bd.isPaused("Contact responded - Negative"), "responded- pauses");
-ok(bd.isPaused("Meeting set"), "meeting set pauses");
-ok(bd.isPaused("Meeting held"), "meeting held pauses");
-ok(bd.isPaused("Converted to client"), "converted pauses");
-ok(bd.isPaused("Contact never responded"), "never-responded (finished) pauses");
-ok(bd.isPaused("contact_responded_positive"), "internal snake_case values pause too");
+// a LinkedIn reminder is a real step type now
+steps = bd.stepsFrom([{ step: 1, day_offset: 1, touch_type: "linkedin", label: "Connect", body: "Send a connection request" }]);
+eq(steps[0].type, "linkedin", "LinkedIn steps keep their type");
 
 /* ---------- mergeTemplate ---------- */
 eq(bd.mergeTemplate("Hi {{first_name}}, re {{company}}.", { first_name: "Dana", company: "Acme" }),
@@ -87,72 +77,11 @@ eq(bd.mergeTemplate("Hi {{first_name}}, re {{company}}.", { first_name: "Dana", 
 eq(bd.mergeTemplate("Hi {{ first_name }}!", { first_name: "Dana" }), "Hi Dana!", "merge tolerates spaces");
 eq(bd.mergeTemplate("{{unknown_field}}ok", {}), "ok", "unknown fields render empty, never literal braces");
 
-/* ---------- planTouches ---------- */
-function contact(id, props) { return { id: id, properties: props }; }
-
-// due contact, 2 steps done -> position 3 drafted from the program
-let r = bd.planTouches([contact("101", {
-  firstname: "Dana", lastname: "Lee", email: "dana@acme.com", company: "Acme",
-  marketing_program_status: "Active in program", marketing_program_step: "2", next_touch_date: "2026-07-24"
-})], bd.stepsFrom([
-  { step: 1, day_offset: 1, touch_type: "mail", label: "Brochure", body: "mail" },
-  { step: 2, day_offset: 9, touch_type: "call", label: "Call", body: "ring" },
-  { step: 3, day_offset: 15, touch_type: "email", label: "Snapshot", subject: "Snapshot for {{company}}", body: "Hi {{first_name}} — numbers attached.", attachment_path: "org/brochure.pdf" }
-]), TODAY);
-ok(r.rows.length === 1, "due contact drafts one touch");
-eq(r.rows[0].step, 3, "drafts the next undone position");
-eq(r.rows[0].touch_type, "email", "uses that step's touch type");
-eq(r.rows[0].subject, "Snapshot for Acme", "template subject merged");
-ok(r.rows[0].body.indexOf("Hi Dana") === 0, "template body merged");
-eq(r.rows[0].step_label, "Step 3/3 — Snapshot", "label shows position/total + the builder title");
-eq(r.rows[0].attachment_path, "org/brochure.pdf", "step attachment rides onto the queue row");
-eq(r.rows[0].dedup_key, "101|3|2026-07-24", "dedup key = contact|position|due");
-eq(r.rows[0].contact_name, "Dana Lee", "contact name assembled");
-
-// overdue counts as due; future does not
-r = bd.planTouches([
-  contact("1", { email: "a@x.com", next_touch_date: "2026-07-01", marketing_program_step: "0" }),
-  contact("2", { email: "b@x.com", next_touch_date: "2026-07-25", marketing_program_step: "0" })
-], DEF, TODAY);
-ok(r.rows.length === 1 && r.rows[0].hs_contact_id === "1", "overdue drafts, future waits");
-ok(r.skipped.some((s) => s.id === "2" && s.why === "not due"), "future contact reported as not due");
-
-// no next_touch_date -> skipped
-r = bd.planTouches([contact("3", { email: "c@x.com", marketing_program_step: "1" })], DEF, TODAY);
-ok(r.rows.length === 0, "no date, no touch");
-
-// paused states skipped
-r = bd.planTouches([contact("4", { email: "d@x.com", next_touch_date: "2026-07-24", marketing_program_status: "Meeting set" })], DEF, TODAY);
-ok(r.rows.length === 0 && /paused/.test(r.skipped[0].why), "paused contact skipped");
-
-// finished program skipped — and honors a SHORTER builder program
-r = bd.planTouches([contact("5", { email: "e@x.com", next_touch_date: "2026-07-24", marketing_program_step: "8" })], DEF, TODAY);
-ok(r.rows.length === 0 && r.skipped[0].why === "program complete", "step 8 of 8 = complete");
-let three = bd.stepsFrom([
-  { step: 1, day_offset: 1, touch_type: "mail", label: "A", body: "a" },
-  { step: 2, day_offset: 8, touch_type: "call", label: "B", body: "b" },
-  { step: 3, day_offset: 15, touch_type: "email", label: "C", body: "c" }
-]);
-r = bd.planTouches([contact("5b", { email: "e@x.com", next_touch_date: "2026-07-24", marketing_program_step: "3" })], three, TODAY);
-ok(r.rows.length === 0 && r.skipped[0].why === "program complete", "shortened program completes at its own last step");
-
-// do-not flags follow the step's type wherever it now sits
-r = bd.planTouches([contact("6", { email: "f@x.com", next_touch_date: "2026-07-24", marketing_program_step: "0", do_not_mail: "true" })], DEF, TODAY);
-ok(r.rows.length === 0 && r.skipped[0].why === "do_not_mail", "do_not_mail blocks a mail step");
-r = bd.planTouches([contact("7", { email: "g@x.com", next_touch_date: "2026-07-24", marketing_program_step: "1", do_not_call_vantage: "true" })], DEF, TODAY);
-ok(r.rows.length === 0 && r.skipped[0].why === "do_not_call", "do_not_call blocks a call step");
-
-// blank step starts at position 1
-r = bd.planTouches([contact("8", { firstname: "Sam", email: "h@x.com", next_touch_date: "2026-07-20" })], DEF, TODAY);
-ok(r.rows.length === 1 && r.rows[0].step === 1 && r.rows[0].touch_type === "mail" && r.rows[0].body.length > 0,
-   "blank step starts at position 1 (mail) with a body");
-ok(r.rows[0].subject === null, "non-email touches carry no subject");
-
-// a builder program whose FIRST step is an email drafts an email first
-let emailFirst = bd.stepsFrom([{ step: 1, day_offset: 1, touch_type: "email", label: "Opener", subject: "Hi", body: "hello" }]);
-r = bd.planTouches([contact("9", { email: "i@x.com", next_touch_date: "2026-07-24" })], emailFirst, TODAY);
-eq(r.rows[0].touch_type, "email", "reordered program drafts the new first step's type");
-eq(r.rows[0].step_label, "Step 1/1 — Opener", "single-step program labels 1/1");
+/* ---------- HubSpot roster: retired ---------- */
+// HubSpot was never used and is replaced by the CRM. Its roster path
+// (planTouches / isPaused) is gone; enrollments are the only roster.
+ok(bd.planTouches === undefined && bd.isPaused === undefined, "the HubSpot roster planner is gone");
+let r, three, emailFirst;
 
 /* ---------- advance ---------- */
 let a = bd.advance(1, DEF, TODAY);
@@ -432,11 +361,15 @@ process.on("beforeExit", () => {
     }
   };
   const realSbEntry = require.cache[sbPath];
+  // bd-queue-act sends through _outreach (and _google): load fresh copies of
+  // them against the fake too, and drop them again afterwards
+  const helperPaths = ["_outreach.js", "_google.js"].map((f) => require.resolve(FN + f));
+  helperPaths.forEach((p) => { delete require.cache[p]; });
   delete require.cache[actPath];
   require.cache[sbPath] = { id: sbPath, filename: sbPath, loaded: true, exports: fakeSb };
   let act;
   try { act = require(actPath).handler; }
-  finally { if (realSbEntry) require.cache[sbPath] = realSbEntry; else delete require.cache[sbPath]; delete require.cache[actPath]; }
+  finally { if (realSbEntry) require.cache[sbPath] = realSbEntry; else delete require.cache[sbPath]; delete require.cache[actPath]; helperPaths.forEach((p) => { delete require.cache[p]; }); }
 
   const saved = { fetch: globalThis.fetch, key: process.env.RESEND_API_KEY, from: process.env.RESEND_FROM };
   globalThis.fetch = async (url) => {
@@ -470,6 +403,15 @@ process.on("beforeExit", () => {
     rs = await Promise.all([call({ action: "send_all" }), call({ action: "send_all" }), call({ action: "send", id: "a2" })]);
     eq(emails, 3, "overlapping Approve-alls plus a single send: each email goes out once");
     ok(["a1", "a2", "a3"].every((id) => rows[id].status === "sent"), "all three Approve-all rows end up sent");
+
+    // 20 waiting emails for people no longer active (paused): the UI's loop must end
+    emails = 0;
+    for (let i = 0; i < 20; i++) mk("p" + i, { source: "cadence", enrollment_id: "pz" + i });
+    let tried = [], passes = 0, res;
+    do { res = await call({ action: "send_all", tried: tried }); (res.failed || []).forEach((f) => tried.push(f.id)); passes++; }
+    while (res.remaining > 0 && passes < 10);
+    ok(passes <= 3 && res.remaining === 0, "Approve-all ends even when many waiting emails belong to paused people (passes: " + passes + ")");
+    ok(emails === 0 && Object.keys(rows).filter((k) => k[0] === "p").every((k) => rows[k].status === "pending"), "…sends none of them and leaves them waiting");
   } finally {
     globalThis.fetch = saved.fetch;
     if (saved.key === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = saved.key;
@@ -495,19 +437,6 @@ process.on("beforeExit", () => {
   const v3 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t2", 2, 9, "call", "Call"), row("t4", 4, 28, "email", "Email 2")]);
   eq(bd.doneFromKey(key, v3), 2, "a deleted step falls back to the day tag");
 
-  // HubSpot roster: same protection, while HubSpot still holds the drafted position
-  const hc = (over) => Object.assign({ id: "701", properties: { email: "h@x.com", firstname: "Hal", marketing_program_step: "3", next_touch_date: "2026-07-01" } }, over || {});
-  let h = bd.planTouches([hc()], v1, TODAY);
-  ok(/^701\|4\|2026-07-01\|st4\|d28\.0$/.test(h.rows[0].dedup_key), "a HubSpot key names the builder step too");
-  const hk = "701|3|2026-07-01|s" + ID1 + "|d15.0";
-  const v4 = bd.stepsFrom([row("t1", 1, 1, "mail", "Letter"), row("t0", 9, 5, "call", "Early call"), row("t2", 2, 9, "call", "Call"), row(ID1, 3, 15, "email", "Email 1"), row("t4", 4, 28, "email", "Email 2")]);
-  h = bd.planTouches([hc({ last_key: hk, last_step: 3 })], v4, TODAY);
-  eq(h.rows[0].step_label, "Step 5/5 — Email 2", "HubSpot: a step added earlier doesn't re-send Email 1");
-  h = bd.planTouches([hc({ last_key: hk, last_step: 2 })], v4, TODAY);
-  eq(h.rows[0].step, 4, "HubSpot: a step changed by hand in HubSpot wins over the last touch");
-  h = bd.planTouches([hc({ properties: { email: "h@x.com", marketing_program_step: "0", next_touch_date: "2026-07-01" } })],
-    bd.stepsFrom([{ step: 1, day_offset: 1, touch_type: "email", label: "E", subject: "s", body: "Space in {{submarket}}." }]), TODAY);
-  eq(h.rows[0].body, "Space in .", "no submarket on the HubSpot contact merges blank, never a made-up market");
 })();
 
 /* ---------- unfinished drafts never go out ---------- */

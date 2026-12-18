@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Unsubscribe</title>
+<style>
+  body{margin:0;background:#F7F5F0;color:#1F2937;font:16px/1.55 Helvetica,Arial,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
+  .card{background:#fff;border-radius:12px;max-width:440px;width:100%;padding:32px 30px;box-shadow:0 6px 30px rgba(31,41,55,.08);text-align:center}
+  h1{font:700 22px Georgia,serif;margin:0 0 12px}
+  p{margin:0 0 16px;color:#4B5563}
+  button{font:700 15px Helvetica,Arial,sans-serif;background:#1F2937;color:#fff;border:0;border-radius:8px;padding:12px 22px;cursor:pointer}
+  button:disabled{opacity:.6;cursor:default}
+  .small{font-size:13px;color:#6B7280;margin-top:14px}
+</style>
+</head>
+<body>
+<main class="card" aria-live="polite">
+  <h1 id="title">Unsubscribe</h1>
+  <p id="msg">Loading…</p>
+  <button id="go" type="button" style="display:none">Unsubscribe</button>
+  <p class="small" id="note" style="display:none">This stops marketing emails like newsletters. A personal email from someone you work with may still reach you.</p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var fn = "/.netlify/functions/crm-unsubscribe";
+  var t = new URLSearchParams(location.search).get("t") || "";
+  var title = document.getElementById("title"), msg = document.getElementById("msg"), go = document.getElementById("go"), note = document.getElementById("note");
+  function say(h, m) { title.textContent = h; msg.textContent = m; }
+  // keep the token out of the address bar and history once read
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(t)) { say("Link not complete", "This unsubscribe link isn't complete. Please use the link in the email again."); return; }
+  var firm = "";
+  fetch(fn + "?format=json&t=" + encodeURIComponent(t), { cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (!j || !j.ok) { say("Link not valid", (j && j.error) || "This unsubscribe link isn't valid anymore."); return; }
+      firm = j.firm || "";
+      say("Unsubscribe", j.test ? "This was a test email. Clicking below changes nothing." : "Stop getting marketing emails" + (firm ? " from " + firm : "") + "?");
+      go.style.display = "inline-block"; note.style.display = "block";
+    })
+    .catch(function () { say("Something went wrong", "We couldn't load this page. Please try again in a minute."); });
+  go.addEventListener("click", function () {
+    go.disabled = true; go.textContent = "Unsubscribing…";
+    fetch(fn, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: t }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j && !j.ok && j.retry) { go.disabled = false; go.textContent = "Try again"; say("Something went wrong", j.error || "That didn't go through \u2014 please try again."); return; }
+        go.style.display = "none";
+        if (j && j.ok) say("You're unsubscribed", j.test ? "This was a test email, so nothing changed." : "You won't get marketing emails" + ((j.firm || firm) ? " from " + (j.firm || firm) : "") + " again.");
+        else { note.style.display = "none"; say("Link not valid", (j && j.error) || "This unsubscribe link isn't valid anymore."); }
+      })
+      .catch(function () { go.disabled = false; go.textContent = "Try again"; say("Something went wrong", "We couldn't reach the server. Please try again."); });
+  });
+})();
+</script>
+</body>
+</html>

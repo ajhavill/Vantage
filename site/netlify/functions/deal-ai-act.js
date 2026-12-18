@@ -87,7 +87,7 @@ exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  const user = await sb.brokerFromToken(body.token);
+  const user = await sb.dealBrokerFromToken(body.token);
   if (!user) return { statusCode: 401, body: "unauthorized" };
 
   const dealId = String(body.dealId || "");

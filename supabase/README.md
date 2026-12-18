@@ -40,6 +40,10 @@ database, verified on a test Postgres on 2026-12-13.
 34. `prospect-outreach.sql`
 35. `bd-efficiency.sql`
 36. `security-hardening.sql`
+37. `crm-core.sql`
+38. `crm-sequences.sql`
+39. `crm-marketing.sql`
+40. `crm-forms.sql`
 
 ## Things to know
 

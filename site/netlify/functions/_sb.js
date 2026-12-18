@@ -62,4 +62,11 @@ function safePath(p) {
 // which an outside caller controls.
 function siteUrl() { return String(process.env.URL || process.env.DEPLOY_PRIME_URL || "").replace(/\/+$/, ""); }
 
-module.exports = { configured: configured, rest: rest, userFromToken: userFromToken, brokerFromToken: brokerFromToken, isUuid: isUuid, safePath: safePath, siteUrl: siteUrl };
+// Deals and commissions are for brokers and admins only: a CRM assistant gets
+// null here, so every deal function refuses them the same way it refuses a client.
+async function dealBrokerFromToken(token) {
+  const u = await brokerFromToken(token);
+  return u && u.role !== "assistant" ? u : null;
+}
+
+module.exports = { configured: configured, rest: rest, userFromToken: userFromToken, brokerFromToken: brokerFromToken, dealBrokerFromToken: dealBrokerFromToken, isUuid: isUuid, safePath: safePath, siteUrl: siteUrl };

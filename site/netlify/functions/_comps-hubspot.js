@@ -1,3 +1,9 @@
+// RETIRED (Dec 18 2026): Havill & Co. replaced HubSpot with the Vantage CRM
+// (crm.html, supabase/crm-core.sql); nothing was ever imported from HubSpot. This
+// file is kept, not deleted, so old data and links keep working. It is inert unless
+// HUBSPOT_PRIVATE_APP_TOKEN is set on the server; with the env var(s)
+// removed it never calls HubSpot. Do not build on it.
+//
 // Vantage — shared HubSpot ↔ Comps glue (bundled into the bootstrap + webhook fns).
 //
 // Holds three things so the two comps-HubSpot functions stay thin:

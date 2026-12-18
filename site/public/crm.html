@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vantage — CRM</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/vantage.css"/>
+<link rel="stylesheet" href="assets/crm/crm.css"/>
+</head>
+<body>
+<div class="app-shell">
+<nav class="vnav">
+  <div class="vnav-logo" onclick="location.href='index.html'">
+    <span class="logo">Vantage<span class="dot">.</span></span>
+    <span class="by"></span>
+  </div>
+  <a class="vnav-item" href="index.html?m=home" title="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5 10v10h14V10"/></svg><span>Home</span></a>
+  <a class="vnav-item" href="index.html?m=market" title="Market"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 8h2M13 8h2M9 12h2M13 12h2M9 16h2M13 16h2"/></svg><span>Market</span></a>
+  <a class="vnav-item on" href="crm.html#today" title="CRM"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0"/><path d="M15 4.5h6M15 9h6M17 13.5h4"/></svg><span>CRM</span></a>
+  <a class="vnav-item" href="deals.html?view=pipeline" title="Active Deals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg><span>Active Deals</span></a>
+  <a class="vnav-item" href="index.html?m=settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 13a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 0 1-4 0v-.2A1.7 1.7 0 0 0 7 19.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 0 1 0-4h.1A1.7 1.7 0 0 0 4.6 7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6V4a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg><span>Settings</span></a>
+  <div class="vnav-spacer"></div>
+</nav>
+<div class="app-main">
+
+<div id="authGate" style="display:none">
+  <div class="ag-card">
+    <div class="ag-logo">Vantage<span class="dot">.</span></div>
+    <div class="ag-by">CRM</div>
+    <h1>Sign in</h1>
+    <label for="agEmail">Email</label>
+    <input id="agEmail" type="email" autocomplete="username" placeholder="you@example.com">
+    <label for="agPass">Password</label>
+    <input id="agPass" type="password" autocomplete="current-password" placeholder="••••••••">
+    <button id="agBtn">Sign in</button>
+    <div class="ag-err" id="agErr"></div>
+    <div class="ag-note">Access is invite-only. Need an account? Ask your administrator.</div>
+  </div>
+</div>
+
+<div class="topbar crm-top">
+  <div class="crm-tabs" id="crmTabs"></div>
+  <div class="crm-search"><input id="crmSearch" type="search" placeholder="Search companies and people" autocomplete="off"><div class="crm-search-res" id="crmSearchRes"></div></div>
+  <span class="userchip" id="userChip" style="display:none">
+    <span class="uemail" id="userEmail"></span>
+    <button id="signOutBtn" title="Sign out">Sign out</button>
+  </span>
+</div>
+<main id="crmMain" class="crm-main"><div class="crm-loading">Loading…</div></main>
+
+</div>
+</div>
+<div id="crmToast" class="crm-toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="assets/crm/core.js"></script>
+<script src="assets/crm/records.js"></script>
+<script src="assets/crm/pipelines.js"></script>
+<script src="assets/crm/today.js"></script>
+<script src="assets/crm/sequences.js"></script>
+<script src="assets/crm/campaigns.js"></script>
+<script src="assets/crm/forms.js"></script>
+<script src="assets/crm/reports.js"></script>
+<script src="assets/crm/settings.js"></script>
+<script>CRM.boot();</script>
+</body>
+</html>

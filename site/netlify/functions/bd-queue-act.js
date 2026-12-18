@@ -1,204 +1,51 @@
 // Vantage — bd-queue-act. Executes ONE action on a BD queue row for an
-// authenticated broker, then advances the person's marketing-program state: the
-// prospect_enrollments row for a Vantage prospect, or the HubSpot contact
-// (step + next_touch_date + next_touch_type; company mirror best-effort).
+// authenticated broker, then advances the person's place in their sequence
+// (the prospect_enrollments row).
 //
 // Actions:
 //   save — update an email draft's subject/body (no state change)
-//   send — email rows: send via Resend from RESEND_FROM/EMAIL_FROM, mark sent, advance
-//   done — call/mail rows: mark completed (call made / piece printed+mailed), advance
+//   send — email rows: send from the person's owner's connected Gmail (else the
+//          clicker's; crm_mailboxes), taking a slot of that Gmail's daily cap;
+//          else via Resend from RESEND_FROM/EMAIL_FROM as before; mark sent, advance
+//   done — call/mail/LinkedIn rows: mark completed, advance
 //   done_many — { ids } mark a batch of letters printed and mailed (print batch)
-//   skip — mark skipped WITHOUT advancing (the touch stays owed; engine re-drafts
-//          it tomorrow unless the broker changes the contact in HubSpot)
+//   skip — mark skipped and move the person on to their next step
 //
-// Program-status writes to HubSpot are deliberately conservative: we only PATCH
-// step/date/type (known-safe values). Status transitions (Responded/Never
-// responded/...) stay human calls in HubSpot — pausing already works because the
-// engine skips paused statuses.
+// The send itself is _outreach.sendQueueRow, the same path crm-autosend uses, so
+// a click and an approved sequence can never send the same email twice.
+// HubSpot is retired: rows from the old HubSpot roster have nothing to advance.
 //
 // Env: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY; RESEND_API_KEY + RESEND_FROM or
-// EMAIL_FROM to actually send; HUBSPOT_PRIVATE_APP_TOKEN to advance the program.
+// EMAIL_FROM for the Resend fallback; the Google OAuth env vars (see _google.js)
+// for Gmail.
 
 const sb = require("./_sb");
-const hub = require("./_hubspot");
 const bd = require("./_bd");
+const outreach = require("./_outreach");
 
 const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
-
-async function patchQueue(id, patch) {
-  return sb.rest("bd_queue?id=eq." + id, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Prefer: "return=representation" },
-    body: JSON.stringify(patch)
-  });
-}
-
-// Claim a row atomically before acting on it: move it out of pending/failed in
-// ONE conditional update. Two requests for the same row (a double-click, two
-// tabs, overlapping Approve-alls) can both read it as waiting; only the one whose
-// update actually changed the row gets it back and goes on to send/advance. The
-// table has no in-progress status, so the claim writes the FINAL status up front
-// and a failed send is rolled back (see release). Returns the claimed row or null.
-async function claimQueue(id, orgId, patch) {
-  const r = await sb.rest("bd_queue?id=eq." + encodeURIComponent(id) + "&org_id=eq." + orgId + "&status=in.(pending,failed)", {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Prefer: "return=representation" },
-    body: JSON.stringify(patch)
-  });
-  return r.ok && Array.isArray(r.data) && r.data.length ? r.data[0] : null;
-}
-// Undo a claim that didn't go through, only while the row is still in the state
-// this request claimed it into.
-async function releaseQueue(id, claimedStatus, patch) {
-  return sb.rest("bd_queue?id=eq." + encodeURIComponent(id) + "&status=eq." + claimedStatus, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Prefer: "return=representation" },
-    body: JSON.stringify(patch)
-  });
-}
-const BUSY = "This touch is already being handled (another request got to it first) — nothing more was done.";
-
-// The program definition now lives in bd_templates (builder). Load the org's
-// steps once per invocation; falls back to the built-in default program.
-async function loadSteps(orgId) {
-  const tr = await sb.rest("bd_templates?org_id=eq." + orgId + "&select=id,step,touch_type,subject,body,label,day_offset,attachment_path");
-  return bd.stepsFrom(tr.data || []);
-}
-
-// Advance an enrolled Vantage prospect after a cadence touch completes: move the
-// enrollment to the next step (or close it), record the touch in the prospect's
-// history, and stamp the tenancy so the prospect list shows where things stand.
-async function advanceProspect(row, steps) {
-  if (!row.step || row.source !== "cadence") return { advanced: false, why: "not a cadence touch" };
-  if (!steps) steps = await loadSteps(row.org_id);
-  const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-  const adv = bd.advance(donePosition(row, steps), steps, today);
-  const er = await sb.rest("prospect_enrollments?org_id=eq." + row.org_id + "&id=eq." + row.enrollment_id + "&select=id,company_id,tenancy_id,contact_id&limit=1");
-  const enr = er.data && er.data[0];
-  if (!enr) return { advanced: false, why: "enrollment not found" };
-  const patch = adv.done
-    ? { step: adv.step, status: "complete", completed_at: new Date().toISOString(), next_touch_date: null }
-    : { step: adv.step, next_touch_date: adv.next_touch_date };
-  // Only a person still in the program moves: someone who replied, met or was
-  // stopped in the meantime keeps that status.
-  const r = await sb.rest("prospect_enrollments?id=eq." + enr.id + "&status=eq.active", {
-    method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify(patch)
-  });
-  const moved = r.ok && Array.isArray(r.data) && r.data.length > 0;
-  // history + list status are best-effort: the step advance above is what matters
-  try {
-    await sb.rest("prospect_touches", {
-      method: "POST", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-      body: JSON.stringify({
-        org_id: row.org_id, company_id: enr.company_id, tenancy_id: enr.tenancy_id, contact_id: enr.contact_id,
-        touch_type: row.touch_type, direction: "outbound", outcome: row.step_label || null, bd_queue_id: row.id
-      })
-    });
-    if (enr.tenancy_id && moved) {
-      // the contact date always updates; the stage never moves back from a reply, meeting or win
-      await sb.rest("prospect_tenancies?id=eq." + enr.tenancy_id, {
-        method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-        body: JSON.stringify({ last_contact_date: bd.iso(today) })
-      });
-      await sb.rest("prospect_tenancies?id=eq." + enr.tenancy_id + "&outreach_status=not.in.(responded,meeting,client)", {
-        method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-        body: JSON.stringify({ outreach_status: adv.done ? "program_complete" : "in_program" })
-      });
-    }
-  } catch (e) { /* best-effort */ }
-  if (r.ok && !moved) return { advanced: false, done: false, why: "no longer in outreach — the program was not moved on" };
-  return { advanced: r.ok, done: adv.done, why: r.ok ? null : "enrollment update " + r.status };
-}
-
-// How many steps of the CURRENT program this completed touch puts behind the
-// person: from the calendar tag in its dedup key when it has one (so builder
-// edits made since it was drafted don't shift them), else its drafted position.
-function donePosition(row, steps) {
-  const d = bd.doneFromKey(row.dedup_key, steps);
-  return d != null && d > 0 ? d : row.step;
-}
+const patchQueue = outreach.patchQueue, claimQueue = outreach.claimQueue, releaseQueue = outreach.releaseQueue;
+const BUSY = outreach.BUSY, PLACEHOLDER = outreach.PLACEHOLDER;
 
 // A row can be sent or completed only while it is still waiting: a touch that
 // was skipped (they replied, a meeting happened, outreach was stopped) or is
 // already done must never go out from a stale screen.
 function actionable(row) { return row.status === "pending" || row.status === "failed"; }
 
-// Missing mail settings fail every email the same way: say so once, up front.
-function sendingProblem() {
-  if (!process.env.RESEND_API_KEY) return "Sending isn't configured (RESEND_API_KEY). Nothing was sent.";
-  if (!(process.env.RESEND_FROM || process.env.EMAIL_FROM)) return "No from-address configured (RESEND_FROM / EMAIL_FROM). Nothing was sent.";
-  return null;
-}
-const PLACEHOLDER = "This email isn't finished: it has no text of its own yet, or still has a [placeholder] in it. Write it with Edit, or Skip it.";
-
-// Advance whichever roster the row came from. A touch that isn't a program
-// step (a warm call, a meeting follow-up, a note on the news) has nothing to
-// advance, and that is not an error.
-async function advanceRow(row, steps) {
-  if (!row.step || row.source !== "cadence") {
-    // still part of the prospect's history, so the meeting brief shows it
-    if (row.enrollment_id) {
-      try {
-        const er = await sb.rest("prospect_enrollments?id=eq." + row.enrollment_id + "&select=company_id,tenancy_id,contact_id&limit=1");
-        const enr = er.data && er.data[0];
-        if (enr) await sb.rest("prospect_touches", {
-          method: "POST", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-          body: JSON.stringify({ org_id: row.org_id, company_id: enr.company_id, tenancy_id: enr.tenancy_id, contact_id: enr.contact_id,
-            touch_type: row.touch_type, direction: "outbound", outcome: row.step_label || null, bd_queue_id: row.id })
-        });
-      } catch (e) { /* best-effort */ }
-    }
-    return { advanced: true, done: false };
-  }
-  return row.enrollment_id ? advanceProspect(row, steps) : advanceHubSpot(row, steps);
-}
-
-// Advance the HubSpot contact after a cadence touch completes. Best-effort: a
-// 4xx (e.g. unknown option value on next_touch_type) retries without that field
-// so the date/step always land.
-async function advanceHubSpot(row, steps) {
-  if (!hub.configured() || !row.step || row.source !== "cadence") return { advanced: false, why: "not a cadence touch or HubSpot off" };
-  if (!steps) steps = await loadSteps(row.org_id);
-  const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-  const adv = bd.advance(donePosition(row, steps), steps, today);
-  const props = { marketing_program_step: String(adv.step) };
-  if (adv.next_touch_date) props.next_touch_date = adv.next_touch_date;
-  if (adv.next_touch_type) props.next_touch_type = adv.next_touch_type;
-
-  let r = await hub.hs("/crm/v3/objects/contacts/" + row.hs_contact_id, { method: "PATCH", body: JSON.stringify({ properties: props }) });
-  if (!r.ok && props.next_touch_type) {
-    delete props.next_touch_type;
-    r = await hub.hs("/crm/v3/objects/contacts/" + row.hs_contact_id, { method: "PATCH", body: JSON.stringify({ properties: props }) });
-  }
-  // mirror the rollup to the company (same field names) — best-effort
-  if (r.ok && row.hs_company_id) {
-    try { await hub.hs("/crm/v3/objects/companies/" + row.hs_company_id, { method: "PATCH", body: JSON.stringify({ properties: props }) }); } catch (e) {}
-  }
-  return { advanced: r.ok, done: adv.done, why: r.ok ? null : "HubSpot PATCH " + r.status };
-}
-
-async function sendEmail(row) {
-  if (!process.env.RESEND_API_KEY) return { sent: false, error: "Sending isn't configured (RESEND_API_KEY)." };
-  const FROM = process.env.RESEND_FROM || process.env.EMAIL_FROM;
-  if (!FROM) return { sent: false, error: "No from-address configured (RESEND_FROM / EMAIL_FROM)." };
-  if (!row.email) return { sent: false, error: "Contact has no email address." };
-  try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + process.env.RESEND_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: FROM, to: [row.email], subject: row.subject || "(no subject)", text: row.body || "" })
-    });
-    if (!res.ok) return { sent: false, error: "Resend " + res.status + ": " + (await res.text()).slice(0, 200) };
-    return { sent: true };
-  } catch (e) { return { sent: false, error: String(e.message || e) }; }
+// The program an enrolled person is on (default '10-step').
+async function programOf(orgId, enrollmentId) {
+  const r = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + encodeURIComponent(enrollmentId) + "&select=program&limit=1");
+  return (r.ok && Array.isArray(r.data) && r.data[0] && r.data[0].program) || "10-step";
 }
 
 exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
 
-  // brokerFromToken refuses client logins and deactivated brokers
-  const user = await sb.brokerFromToken(body.token);
+  // brokerFromToken refuses client logins and deactivated brokers. The token
+  // comes in the body (Command Center) or the Authorization header (CRM).
+  const hdr = (event.headers && (event.headers.authorization || event.headers.Authorization)) || "";
+  const user = await sb.brokerFromToken(body.token || hdr.replace(/^Bearer\s+/i, ""));
   if (!user) return { statusCode: 401, body: "unauthorized" };
 
   // broker's org must own the row (service key bypasses RLS, so check explicitly)
@@ -215,7 +62,8 @@ exports.handler = async (event) => {
   // back `started` (from the first call), and a row that failed after that
   // moment is left for the broker instead of being retried in a loop.
   if (action === "send_all") {
-    const problem = sendingProblem();
+    const myBox = await outreach.mailboxFor(user.id);
+    const problem = myBox ? null : outreach.resendProblem();
     if (problem) return okJSON({ error: problem });
     const started = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(String(body.started || "")) ? String(body.started) : new Date().toISOString();
     const base = "bd_queue?org_id=eq." + orgId + "&touch_type=eq.email&source=eq.cadence&select=*&order=due_date.asc&limit=100";
@@ -236,24 +84,69 @@ exports.handler = async (event) => {
       const live = {}; (er.ok && Array.isArray(er.data) ? er.data : []).forEach((e) => { live[e.id] = true; });
       retry = er.ok ? retry.filter((r) => live[r.enrollment_id]) : [];
     }
-    const all = (pendR.data || []).concat(retry);
+    // a pending row this Approve-all already tried (e.g. its person is paused) is
+    // not offered again, so the UI's loop always ends
+    const all = (pendR.data || []).filter((r) => !tried[r.id]).concat(retry);
     const batch = all.slice(0, 15);
-    const steps = batch.length ? await loadSteps(orgId) : null;
+    const cache = {}, tokenCache = {};
     let sent = 0; const failed = [];
+    // Gmail: each email goes from its person's OWNER's connected Gmail and takes
+    // a slot of that mailbox's daily cap (the same counter crm-autosend uses).
+    // A person whose owner has no Gmail connected goes by Resend, as before, or
+    // waits when Resend isn't set up. Without the CRM, myBox is null: old path.
+    let boxFor = null, settings = null;
+    if (myBox) {
+      const sr = await sb.rest("crm_settings?org_id=eq." + orgId + "&select=gmail_daily_cap,timezone&limit=1");
+      settings = (sr.ok && Array.isArray(sr.data) && sr.data[0]) || {};
+      const cids = Array.from(new Set(batch.map((r) => r.prospect_contact_id).filter((x) => /^[0-9a-f-]{36}$/i.test(String(x)))));
+      const owners = {};
+      if (cids.length) {
+        const cr = await sb.rest("prospect_contacts?org_id=eq." + orgId + "&id=in.(" + cids.join(",") + ")&select=id,owner_id");
+        (cr.ok && Array.isArray(cr.data) ? cr.data : []).forEach((c) => { owners[c.id] = c.owner_id; });
+      }
+      const boxes = {};
+      boxFor = async (r) => {
+        const o = owners[r.prospect_contact_id] || user.id;
+        if (!(o in boxes)) boxes[o] = o === user.id ? myBox : await outreach.mailboxFor(o);
+        return boxes[o];
+      };
+    }
+    const cap = Math.max(1, Math.min(500, parseInt(settings && settings.gmail_daily_cap, 10) || 50));
+    const day = bd.localClock(new Date(), settings && settings.timezone).today;
+    const full = {};
     for (const r of batch) {
       if (bd.isPlaceholderEmail(r)) {
         if (await claimQueue(r.id, orgId, { status: "failed", error: PLACEHOLDER })) failed.push({ id: r.id, contact: r.contact_name, error: PLACEHOLDER });
         continue;
       }
-      // Claim the row (as sent) before sending: if another send/Approve-all got
-      // to it first, leave it to that request. Recording the send first also
-      // means a run cut off mid-send never sends the email twice.
-      if (!(await claimQueue(r.id, orgId, { status: "sent", sent_at: new Date().toISOString(), error: null }))) continue;
-      const s = await sendEmail(r);
-      if (!s.sent) { await releaseQueue(r.id, "sent", { status: "failed", sent_at: null, error: s.error }); failed.push({ id: r.id, contact: r.contact_name, error: s.error }); continue; }
-      const adv = await advanceRow(r, steps);
-      if (!adv.advanced) await patchQueue(r.id, { error: adv.why || "couldn't move to the next step" });
-      sent++;
+      // Claimed (as sent) before sending: if another send/Approve-all/autosend
+      // got to it first, it is left to that request. Recording the send first
+      // also means a run cut off mid-send never sends the email twice.
+      const mailbox = boxFor ? await boxFor(r) : null;
+      if (boxFor && !mailbox && outreach.resendProblem()) {
+        failed.push({ id: r.id, contact: r.contact_name, error: "This person's owner hasn't connected Gmail yet — it waits for them." });
+        continue;
+      }
+      if (mailbox && full[mailbox.id]) {
+        failed.push({ id: r.id, contact: r.contact_name, error: "That Gmail reached today's limit of " + cap + " — it goes next business day." });
+        continue;
+      }
+      let took = false;
+      const res = await outreach.sendQueueRow(r, {
+        orgId: orgId, mailbox: mailbox, cache: cache, tokenCache: tokenCache,
+        onClaim: mailbox ? async () => {
+          const t = await sb.rest("rpc/crm_take_send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_mailbox: mailbox.id, p_day: day, p_cap: cap }) });
+          took = t.ok && t.data === true;
+          if (!took) full[mailbox.id] = true;
+          return took;
+        } : undefined
+      });
+      if (res.ok) { sent++; continue; }
+      if (res.busy) continue;
+      if (res.refused || res.optedOut) { failed.push({ id: r.id, contact: r.contact_name, error: res.error }); continue; }
+      if (res.capped || (mailbox && !took && !res.blocked)) { failed.push({ id: r.id, contact: r.contact_name, error: res.error || "That Gmail reached today's limit of " + cap + " — it goes next business day." }); continue; }
+      if (res.sendFailed && took) await sb.rest("rpc/crm_return_send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_mailbox: mailbox.id, p_day: day }) });
+      if (res.sendFailed || res.blocked) failed.push({ id: r.id, contact: r.contact_name, error: res.error });
     }
     return okJSON({ ok: true, sent: sent, failed: failed, remaining: Math.max(0, all.length - batch.length), started: started });
   }
@@ -266,12 +159,12 @@ exports.handler = async (event) => {
     if (!ids.length) return okJSON({ error: "No letters selected." });
     const lr = await sb.rest("bd_queue?org_id=eq." + orgId + "&id=in.(" + ids.join(",") + ")&status=eq.pending&touch_type=eq.mail&select=*");
     const letters = lr.data || [];
-    const steps = letters.length ? await loadSteps(orgId) : null;
+    const cache = {};
     let done = 0;
     for (const r of letters) {
       // claim first, so an overlapping request never advances the same person twice
       if (!(await claimQueue(r.id, orgId, { status: "done", sent_at: new Date().toISOString(), error: null }))) continue;
-      const adv = await advanceRow(r, steps);
+      const adv = await outreach.advanceRow(r, cache);
       if (!adv.advanced && adv.why) await patchQueue(r.id, { error: adv.why });
       done++;
     }
@@ -299,9 +192,9 @@ exports.handler = async (event) => {
       const claimed = await claimQueue(row.id, orgId, { status: "skipped" });
       if (!claimed) return okJSON({ error: BUSY });
       if (row.enrollment_id && row.source === "cadence" && row.step) {
-        const steps = await loadSteps(orgId);
+        const steps = await outreach.loadSteps(orgId, await programOf(orgId, row.enrollment_id));
         const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-        const adv = bd.advance(donePosition(row, steps), steps, today);
+        const adv = bd.advance(outreach.donePosition(row, steps), steps, today);
         await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + row.enrollment_id + "&status=eq.active", {
           method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
           body: JSON.stringify(adv.done ? { step: adv.step, status: "complete", completed_at: new Date().toISOString(), next_touch_date: null }
@@ -316,33 +209,38 @@ exports.handler = async (event) => {
   }
 
   if (action === "send") {
-    if (row.touch_type !== "email") return okJSON({ error: "Only email touches can be sent — use 'done' for calls and mail." });
+    if (row.touch_type !== "email") return okJSON({ error: "Only email touches can be sent — use 'done' for calls, letters and LinkedIn steps." });
     if (row.status === "sent") return okJSON({ error: "Already sent." });
     if (!actionable(row)) return okJSON({ error: "This email is no longer waiting to go out (it was " + row.status + ") — nothing was sent." });
-    if (bd.isPlaceholderEmail(row)) return okJSON({ error: PLACEHOLDER });
-    // A program email or a note on the news goes only to someone still in
-    // outreach: once they replied, met or were stopped, it must not go out.
-    if (row.enrollment_id && (row.source === "cadence" || row.source === "signal")) {
-      const er = await sb.rest("prospect_enrollments?org_id=eq." + orgId + "&id=eq." + encodeURIComponent(row.enrollment_id) + "&select=status&limit=1");
-      const st = er.ok && Array.isArray(er.data) && er.data[0] ? er.data[0].status : null;
-      // replied, met, won or stopped: never. Finished the program (complete) is fine
-      // for a news note, which is exactly who it is for.
-      const blocked = !st || ["responded", "meeting", "client", "stopped", "paused"].indexOf(st) >= 0 || (st === "complete" && row.source === "cadence");
-      if (blocked) return okJSON({ error: er.ok ? "This person is no longer in outreach (" + (st || "not found") + ") — nothing was sent." : "Couldn't check this person's outreach status — nothing was sent." });
+    // From the person's OWNER's connected Gmail (the address they've been hearing
+    // from), else the clicker's own Gmail, else Resend as before. A Gmail send
+    // takes a slot of that mailbox's daily cap, like Approve-all and crm-autosend.
+    let mailbox = null;
+    if (/^[0-9a-f-]{36}$/i.test(String(row.prospect_contact_id || ""))) {
+      const cr = await sb.rest("prospect_contacts?org_id=eq." + orgId + "&id=eq." + row.prospect_contact_id + "&select=owner_id&limit=1");
+      const owner = cr.ok && Array.isArray(cr.data) && cr.data[0] ? cr.data[0].owner_id : null;
+      if (owner && owner !== user.id) mailbox = await outreach.mailboxFor(owner);
     }
-    // claim the row as sent BEFORE sending: only one request can, so a double
-    // click or a second tab never sends the email twice
-    const claimed = await claimQueue(row.id, orgId, { status: "sent", sent_at: new Date().toISOString(), error: null });
-    if (!claimed) return okJSON({ error: BUSY });
-    const s = await sendEmail(row);
-    if (!s.sent) {
-      await releaseQueue(row.id, "sent", { status: "failed", sent_at: null, error: s.error });
-      return okJSON({ error: s.error });
+    if (!mailbox) mailbox = await outreach.mailboxFor(user.id);
+    let took = false, day = null, cap = 50;
+    if (mailbox) {
+      const sr = await sb.rest("crm_settings?org_id=eq." + orgId + "&select=gmail_daily_cap,timezone&limit=1");
+      const settings = (sr.ok && Array.isArray(sr.data) && sr.data[0]) || {};
+      cap = Math.max(1, Math.min(500, parseInt(settings.gmail_daily_cap, 10) || 50));
+      day = bd.localClock(new Date(), settings.timezone).today;
     }
-    let out = claimed;
-    const adv = await advanceRow(row);
-    if (!adv.advanced) { const r = await patchQueue(row.id, { error: adv.why || "couldn't move to the next step" }); if (r.data && r.data[0]) out = r.data[0]; }
-    return okJSON({ ok: true, row: out, advanced: adv.advanced, programDone: !!adv.done });
+    const res = await outreach.sendQueueRow(row, {
+      orgId: orgId, mailbox: mailbox,
+      onClaim: mailbox ? async () => {
+        const t = await sb.rest("rpc/crm_take_send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_mailbox: mailbox.id, p_day: day, p_cap: cap }) });
+        took = t.ok && t.data === true;
+        return took;
+      } : undefined
+    });
+    if (res.capped) return okJSON({ error: "Today's limit of " + cap + " emails from " + mailbox.address + " is reached. It can go out next business day.", capped: true });
+    if (res.sendFailed && took) await sb.rest("rpc/crm_return_send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_mailbox: mailbox.id, p_day: day }) });
+    if (!res.ok) return okJSON({ error: res.error });
+    return okJSON({ ok: true, row: res.row, advanced: res.advanced, programDone: res.programDone, via: res.via });
   }
 
   if (action === "done") {
@@ -353,7 +251,7 @@ exports.handler = async (event) => {
     const claimed = await claimQueue(row.id, orgId, { status: "done", sent_at: new Date().toISOString(), error: null });
     if (!claimed) return okJSON({ error: BUSY });
     let adv;
-    try { adv = await advanceRow(row); }
+    try { adv = await outreach.advanceRow(row); }
     catch (e) {
       await releaseQueue(row.id, "done", { status: row.status, sent_at: row.sent_at || null, error: "Couldn't move to the next step: " + String(e.message || e) });
       return okJSON({ error: "Couldn't move to the next step — the touch is still waiting. " + String(e.message || e) });

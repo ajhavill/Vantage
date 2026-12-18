@@ -11,7 +11,7 @@
 // Gated by the broker's Supabase token. No-op (configured:false) until the
 // shared ANTHROPIC_API_KEY env var is set in Netlify.
 
-const { configured, brokerFromToken } = require("./_sb");
+const { configured, dealBrokerFromToken: brokerFromToken } = require("./_sb");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 
