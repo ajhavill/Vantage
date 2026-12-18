@@ -1,37 +1,29 @@
 // Vantage — bd-cadence (Netlify SCHEDULED function, runs daily; also callable
 // from the BD Command Center's "Run engine now" button with a broker token).
 //
-// The marketing-program engine. Each run it:
-//   1. Pulls everyone due a touch from TWO rosters: Vantage's own prospect
-//      enrollments (prospect_enrollments — the primary roster), and, when
-//      HubSpot is connected, HubSpot contacts whose next_touch_date is due and
-//      whose program isn't paused (see _bd.isPaused). Either roster alone is
-//      enough; HubSpot is optional.
-//   2. Drafts the due touch from bd_templates (+merge fields) into bd_queue —
-//      emails arrive pre-written, calls arrive with talking points, mail items
-//      arrive as print instructions.
+// The sequence engine. Each run it:
+//   1. Pulls everyone due a touch from prospect_enrollments (the only roster;
+//      the old HubSpot roster is retired).
+//   2. Drafts the due touch from their sequence's steps — the bd_templates rows
+//      whose `program` matches the enrollment's — with merge fields, into
+//      bd_queue: emails arrive pre-written, calls with talking points, letters
+//      as print instructions, LinkedIn steps as reminders.
 //   3. Logs a heartbeat to bd_job_runs so the Command Center can show it working.
 //
-// It NEVER sends anything. Sending/completing happens in bd-queue-act when
-// Andrew approves a row (which is also what advances the HubSpot state machine).
-// Re-runs are idempotent: bd_queue upserts on (org_id, dedup_key) and never
-// overwrites a draft that's already there (Andrew may have edited it).
+// It NEVER sends anything. A person sends or completes a row on Today
+// (bd-queue-act); emails of an APPROVED sequence go out on their own from the
+// owner's Gmail (crm-autosend). Re-runs are idempotent: bd_queue upserts on
+// (org_id, dedup_key) and never overwrites a draft that's already there.
 //
 // Scheduled via netlify.toml ([functions."bd-cadence"] schedule="@daily").
-// Env: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY; optional
-// HUBSPOT_PRIVATE_APP_TOKEN (adds the HubSpot roster); optional BD_ORG_ID (defaults to the first org — Havill-only for now).
+// Env: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY; optional BD_ORG_ID (defaults
+// to the first org — Havill-only for now).
 
 const sb = require("./_sb");
-const hub = require("./_hubspot");
 const bd = require("./_bd");
+const outreach = require("./_outreach");
 
 const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
-
-const CONTACT_PROPS = [
-  "firstname", "lastname", "email", "phone", "mobilephone", "company", "jobtitle",
-  "marketing_program_status", "marketing_program_step", "next_touch_date", "next_touch_type",
-  "do_not_mail", "do_not_call_vantage", "associatedcompanyid", "submarket"
-];
 
 async function orgId() {
   if (process.env.BD_ORG_ID) return process.env.BD_ORG_ID;
@@ -64,70 +56,6 @@ async function readAll(path) {
   return { ok: true, data: all };
 }
 
-const HS_PER_RUN = 100;
-// HubSpot contacts due a touch, oldest due first. Paused programs and people
-// whose touch is already drafted and waiting (`waitingHs`) are passed over and
-// don't use up the run, so the contacts behind them still get drafted.
-async function dueContacts(org, waitingHs) {
-  const out = [];
-  let after;
-  for (let page = 0; page < 20 && out.length < HS_PER_RUN; page++) {
-    // Date props are midnight-UTC millis in HubSpot search; LTE "now" = due today or overdue.
-    const body = {
-      filterGroups: [{ filters: [{ propertyName: "next_touch_date", operator: "LTE", value: String(Date.now()) }] }],
-      sorts: [{ propertyName: "next_touch_date", direction: "ASCENDING" }],
-      properties: CONTACT_PROPS,
-      limit: 100
-    };
-    if (after) body.after = after;
-    const r = await hub.hs("/crm/v3/objects/contacts/search", { method: "POST", body: JSON.stringify(body) });
-    if (!r.ok) {
-      if (page === 0) throw new Error("HubSpot search failed (" + r.status + "): " + (r.text || "").slice(0, 200));
-      break;
-    }
-    ((r.data && r.data.results) || []).forEach((c) => {
-      const p = (c && c.properties) || {};
-      if (!c || !c.id || waitingHs[String(c.id)] || bd.isPaused(p.marketing_program_status) || out.length >= HS_PER_RUN) return;
-      out.push(c);
-    });
-    after = r.data && r.data.paging && r.data.paging.next && r.data.paging.next.after;
-    if (!after) break;
-  }
-  await attachLastHubSpotTouch(org, out);
-  return out;
-}
-
-// The HubSpot side of attachLastTouch: each contact's last completed program
-// touch, so builder edits that move positions don't re-send or skip a step
-// (see _bd.planTouches). Best-effort.
-async function attachLastHubSpotTouch(org, contacts) {
-  for (let i = 0; i < contacts.length; i += 100) {
-    const part = contacts.slice(i, i + 100);
-    const ids = part.map((c) => String(c.id)).filter((x) => /^\d+$/.test(x));
-    if (!ids.length) continue;
-    const r = await sb.rest("bd_queue?org_id=eq." + org + "&source=eq.cadence&status=in.(sent,done)&enrollment_id=is.null&hs_contact_id=in.(" + ids.join(",") +
-      ")&select=hs_contact_id,dedup_key,step&order=updated_at.desc&limit=1000");
-    if (!r.ok) continue;
-    const byId = {};
-    part.forEach((c) => { byId[String(c.id)] = c; });
-    (r.data || []).forEach((x) => {
-      const c = byId[String(x.hs_contact_id)];
-      if (!c || c.last_key !== undefined) return;
-      c.last_key = x.dedup_key; c.last_step = x.step;
-    });
-  }
-}
-
-// The program steps, with the collateral each step points at (asset_id ->
-// bd_assets.file_path). If the asset library isn't in this database, the steps
-// are read without it rather than not at all.
-async function loadSteps(org) {
-  const cols = "id,step,touch_type,subject,body,label,day_offset,attachment_path";
-  let tr = await sb.rest("bd_templates?org_id=eq." + org + "&select=" + encodeURIComponent(cols + ",asset:bd_assets(file_path)"));
-  if (!tr.ok) tr = await sb.rest("bd_templates?org_id=eq." + org + "&select=" + cols);
-  return bd.stepsFrom(tr.data || []);
-}
-
 const PER_RUN = 300;
 // Enrolled prospects due a touch, with the contact, company and building needed
 // to draft it. `missing` = the prospect tables aren't in this database yet.
@@ -135,7 +63,7 @@ const PER_RUN = 300;
 // failed) are passed over, so a backlog bigger than one run still gets drafted
 // over the next runs instead of the same first 300 being read every day.
 async function dueEnrollments(org, todayIso, waiting) {
-  const sel = "id,contact_id,company_id,tenancy_id,status,step,next_touch_date,enrolled_at," +
+  const sel = "id,contact_id,company_id,tenancy_id,program,status,step,next_touch_date,enrolled_at," +
     "contact:prospect_contacts(full_name,first_name,last_name,title,work_email,mobile_phone,direct_phone,do_not_call,do_not_mail,mail_street,mail_suite,mail_city,mail_state,mail_zip)," +
     "company:prospect_companies(name,status)," +
     "tenancy:prospect_tenancies(suite,building:prospect_buildings(address,city,state,zip,submarket))";
@@ -194,37 +122,49 @@ exports.handler = async (event) => {
   const org = await orgId();
   if (!org) return okJSON({ ok: false, error: "No org found." });
 
-  // The program definition lives in bd_templates (the builder):
-  // label + day_offset + touch type + copy + attachment, ordered by day.
-  // An org with no steps has no program: nothing is drafted (and nobody is
-  // closed out) until steps are added in the builder.
-  const steps = await loadSteps(org);
+  // Each enrollment follows its own sequence: the bd_templates rows whose
+  // `program` matches (label + day_offset + touch type + copy + attachment,
+  // ordered by day). A sequence with no steps drafts nothing (and closes nobody
+  // out) until steps are added in the builder.
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
   const problems = [];
 
   // Everyone with a program touch already drafted and waiting on Today (pending
   // or failed), read in full: they are passed over below.
-  const waiting = { enr: {}, hs: {}, email: {} };
-  if (steps.length) {
-    const wr = await readAll("bd_queue?org_id=eq." + org + "&source=eq.cadence&status=in.(pending,failed)&select=id,enrollment_id,hs_contact_id,email&order=id.asc");
-    if (!wr.ok) problems.push("waiting-drafts read failed (" + wr.status + ")");
-    wr.data.forEach((x) => {
-      if (x.enrollment_id) waiting.enr[x.enrollment_id] = true;
-      if (x.hs_contact_id) waiting.hs[String(x.hs_contact_id)] = true;
-      if (x.email) waiting.email[String(x.email).trim().toLowerCase()] = true;
-    });
+  const waiting = {};
+  const wr = await readAll("bd_queue?org_id=eq." + org + "&source=eq.cadence&status=in.(pending,failed)&select=id,enrollment_id&order=id.asc");
+  if (!wr.ok) {
     // without the full list, a re-plan could draft a second touch for someone
     // who already has one waiting: draft nothing this run
-    if (!wr.ok) {
-      await logRun(org, false, problems.join(" | "), null);
-      return okJSON({ ok: false, error: problems.join(" | ") });
-    }
+    const msg = "waiting-drafts read failed (" + wr.status + ")";
+    await logRun(org, false, msg, null);
+    return okJSON({ ok: false, error: msg });
   }
+  wr.data.forEach((x) => { if (x.enrollment_id) waiting[x.enrollment_id] = true; });
 
-  // Roster 1: Vantage prospects.
-  const enr = steps.length ? await dueEnrollments(org, bd.iso(today), waiting.enr) : { ok: true, rows: [] };
-  if (!enr.ok && !enr.missing) problems.push(enr.error);
-  const pPlan = bd.planProspectTouches(enr.rows, steps, today);
+  const enr = await dueEnrollments(org, bd.iso(today), waiting);
+  if (!enr.ok && enr.missing) {
+    const msg = "Nothing to run from: the prospect tables aren't in the database yet.";
+    await logRun(org, false, msg, null);
+    return okJSON({ ok: false, error: msg });
+  }
+  if (!enr.ok) problems.push(enr.error);
+
+  // plan each sequence's people against that sequence's steps
+  const byProgram = {};
+  enr.rows.forEach((e) => { const p = e.program || "10-step"; (byProgram[p] = byProgram[p] || []).push(e); });
+  const cache = {};
+  const pPlan = { rows: [], skipped: [], complete: [] };
+  let stepsTotal = 0, emptyPrograms = [];
+  for (const program of Object.keys(byProgram)) {
+    const steps = await outreach.loadSteps(org, program, cache);
+    stepsTotal += steps.length;
+    if (!steps.length) emptyPrograms.push(program);
+    const plan = bd.planProspectTouches(byProgram[program], steps, today);
+    pPlan.rows.push.apply(pPlan.rows, plan.rows);
+    pPlan.skipped.push.apply(pPlan.skipped, plan.skipped);
+    pPlan.complete.push.apply(pPlan.complete, plan.complete);
+  }
   if (pPlan.complete.length) {
     // nothing deliverable is left for these people: close them out, and say so
     // on their prospect row
@@ -246,31 +186,7 @@ exports.handler = async (event) => {
     }
   }
 
-  // Roster 2: HubSpot (optional).
-  let contacts = [];
-  let hPlan = { rows: [], skipped: [] };
-  if (hub.configured()) {
-    try { contacts = steps.length ? await dueContacts(org, waiting.hs) : []; hPlan = bd.planTouches(contacts, steps, today); }
-    catch (e) { problems.push(String(e.message || e)); }
-  }
-
-  if (enr.missing && !hub.configured()) {
-    const msg = "Nothing to run from: the prospect tables aren't in the database yet and HubSpot isn't connected.";
-    await logRun(org, false, msg, null);
-    return okJSON({ ok: false, error: msg });
-  }
-
-  // Someone on both rosters (an enrolled prospect who is also a HubSpot
-  // contact) gets one program, not two: a HubSpot touch to an address that has
-  // a prospect touch drafted now, or any program touch waiting, is dropped.
-  const taken = Object.assign({}, waiting.email);
-  pPlan.rows.forEach((r) => { if (r.email) taken[String(r.email).trim().toLowerCase()] = true; });
-  hPlan.rows = hPlan.rows.filter((r) => {
-    const em = r.email && String(r.email).trim().toLowerCase();
-    if (em && taken[em]) { hPlan.skipped.push({ id: r.hs_contact_id, why: "already in outreach as a prospect" }); return false; }
-    return true;
-  });
-  const planned = pPlan.rows.concat(hPlan.rows);
+  const planned = pPlan.rows;
   let inserted = 0;
   if (planned.length) {
     const rows = planned.map((r) => Object.assign({ org_id: org, prospect_contact_id: null, enrollment_id: null, mail_address: null }, r));
@@ -286,12 +202,13 @@ exports.handler = async (event) => {
     inserted = Array.isArray(ins.data) ? ins.data.length : 0;
   }
 
-  const skipped = pPlan.skipped.concat(hPlan.skipped);
+  const skipped = pPlan.skipped;
   const counts = {
-    prospects_due: enr.rows.length, no_program: !steps.length || undefined, contacts_due: contacts.length, drafted: planned.length,
-    new_in_queue: inserted, skipped: skipped.length, completed: pPlan.complete.length, program_steps: steps.length
+    prospects_due: enr.rows.length, no_program: emptyPrograms.length ? emptyPrograms : undefined, drafted: planned.length,
+    new_in_queue: inserted, skipped: skipped.length, completed: pPlan.complete.length, program_steps: stepsTotal,
+    sequences: Object.keys(byProgram).length
   };
   const ok = !problems.length;
-  await logRun(org, ok, ok ? (manual ? "manual run" : "scheduled run") + (steps.length ? "" : " — the program has no steps, nothing drafted") : problems.join(" | ").slice(0, 300), counts);
+  await logRun(org, ok, ok ? (manual ? "manual run" : "scheduled run") + (emptyPrograms.length ? " — no steps yet in: " + emptyPrograms.join(", ") : "") : problems.join(" | ").slice(0, 300), counts);
   return okJSON({ ok: ok, counts: counts, skipped: skipped, error: ok ? undefined : problems.join(" | ") });
 };
