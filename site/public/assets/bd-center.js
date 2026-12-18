@@ -702,7 +702,7 @@
   function loadTemplates(force) {
     var sb = getSB(); if (!sb || !sb.from) { S.tplErr = "signin"; render(); return; }
     if (S.templates && !force) { render(); return; }
-    sb.from("bd_templates").select("*").order("day_offset", { nullsFirst: false }).order("step").then(function (r) {
+    sb.from("bd_templates").select("*").eq("program", "10-step").order("day_offset", { nullsFirst: false }).order("step").then(function (r) {
       if (r.error) { S.tplErr = sbErr(r.error); } else { S.templates = r.data || []; S.tplErr = null; }
       render();
     });

@@ -33,3 +33,28 @@
 # Daily news check for companies in outreach (Google News RSS, 25 per run).
 [functions."bd-signals"]
   schedule = "@daily"
+
+# ---- CRM (each exits quietly until its SQL and keys are in place) ----
+# New renewal cards when a lease enters its window (36/24/18 months by size).
+[functions."crm-renewals"]
+  schedule = "@daily"
+
+# Weekday morning digest, sent at each firm's chosen hour (checked hourly).
+[functions."crm-digest"]
+  schedule = "@hourly"
+
+# Due campaign sends, stalled sends, quarterly nurture and lease triggers.
+[functions."crm-automations"]
+  schedule = "*/15 * * * *"
+
+# Approved sequence emails from each broker's Gmail (weekdays 8-6, daily cap).
+[functions."crm-autosend"]
+  schedule = "*/15 * * * *"
+
+# Gmail two-way sync: replies stop sequences and land on Today.
+[functions."crm-mail-sync"]
+  schedule = "*/10 * * * *"
+
+# Calendar sync: meetings with known contacts go on the timeline.
+[functions."crm-calendar-sync"]
+  schedule = "@hourly"

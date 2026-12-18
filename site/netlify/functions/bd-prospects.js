@@ -65,7 +65,7 @@ async function enroll(orgId, body) {
   const [cr, er, tpl] = await Promise.all([
     sb.rest("prospect_contacts?org_id=eq." + orgId + "&company_id=in.(" + companyIds.join(",") + ")&select=id,company_id,full_name,is_lease_dm,work_email,mobile_phone,direct_phone,do_not_call,do_not_mail"),
     sb.rest("prospect_enrollments?org_id=eq." + orgId + "&company_id=in.(" + companyIds.join(",") + ")&select=id,contact_id,company_id,status"),
-    sb.rest("bd_templates?org_id=eq." + orgId + "&select=id,step,touch_type,subject,body,label,day_offset")
+    sb.rest("bd_templates?org_id=eq." + orgId + "&program=eq.10-step&select=id,step,touch_type,subject,body,label,day_offset")
   ]);
   if (!er.ok) return okJSON({ error: er.status === 404 ? "Outreach isn't set up in the database yet (prospect-outreach.sql)." : "Couldn't read enrollments (" + er.status + ")." });
   const steps = bd.stepsFrom(tpl.data || []);
