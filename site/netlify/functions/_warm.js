@@ -1,5 +1,10 @@
-// Shared "this person is warm" logic for bd-prospects (manual), bd-replies
-// (Gmail) and bd-signals (news). Not deployed on its own (leading underscore).
+// Shared "this person is warm" logic for bd-prospects (manual), the reply
+// readers (crm-mail-sync per connected Gmail, bd-replies as the old single-
+// mailbox fallback), crm-calendar-sync (meetings) and bd-signals (news).
+// Not deployed on its own (leading underscore).
+//
+// handleReply() is THE reply path: every reader calls it, so a reply always
+// stops the sequence, marks them warm and queues the call the same way.
 //
 // markWarm(org, enrollment, opts):
 //   opts.reason  — shown on the call list ("Replied: ...", "News: ...")
@@ -139,4 +144,58 @@ async function caller(event) {
   return body.next_run ? "scheduled" : null;
 }
 
-module.exports = { _notBelow: notBelow, markWarm: markWarm, ENR_SELECT: ENR_SELECT, orgId: orgId, logRun: logRun, caller: caller };
+// "Pat Example <pat@example.com>" -> "pat@example.com"
+function addrOf(from) {
+  const m = /<([^>]+)>/.exec(String(from || ""));
+  return (m ? m[1] : String(from || "")).trim().toLowerCase();
+}
+// Every address in a To/Cc header ("A <a@x.com>, b@y.com").
+function addrsOf(list) {
+  const out = [];
+  String(list || "").replace(/"[^"]*"/g, " ").split(",").forEach((part) => {
+    const a = addrOf(part);
+    if (/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(a)) out.push(a);
+  });
+  return out;
+}
+// Out-of-office and other machine replies are not a person raising their hand.
+// headers = lower-cased header map.
+function isAutoReply(h) {
+  h = h || {};
+  if (h["auto-submitted"] && String(h["auto-submitted"]).toLowerCase() !== "no") return true;
+  if (h["x-autoreply"] || h["x-autorespond"]) return true;
+  if (/^(bulk|junk|auto_reply)$/i.test(String(h.precedence || "").trim())) return true;
+  return /^(automatic reply|auto[- ]?reply|autoreply|out of (the )?office|undeliverable|delivery status|mail delivery|returned mail)/i.test(String(h.subject || "").trim());
+}
+
+// A person in outreach wrote back. `list` = their enrollments (ENR_SELECT rows
+// plus enrolled_at), msg = { subject, snippet, internalDate (ms) }. Mail from
+// before they were put in outreach is not a reply to it. Each enrollment it
+// answers is paused (status forward-only) and marked warm; one warm call goes
+// on Today for the person (none for a do-not-contact company). opts.touch:
+// true logs an inbound touch here (bd-replies); a reader that logs its own
+// touch (crm-mail-sync, with the message's dedup key) passes false.
+// Returns { hit: [enrollments answered], any: bool }.
+async function handleReply(org, list, msg, opts) {
+  opts = opts || {};
+  const when = Number(msg && msg.internalDate);
+  const hit = (list || []).filter((enr) => !(when && enr.enrolled_at && when < Date.parse(enr.enrolled_at)));
+  const snippet = String((msg && msg.snippet) || "").replace(/\s+/g, " ").slice(0, 200);
+  let any = false;
+  for (let j = 0; j < hit.length; j++) {
+    const enr = hit[j];
+    const dnc = !!(enr.company && enr.company.status === "do_not_contact");
+    // The roster was read before this; a meeting may have been logged since.
+    // markWarm moves status forward only (never meeting -> responded).
+    const out = await markWarm(org, enr, {
+      reason: "Replied to your email", detail: "Subject: " + ((msg && msg.subject) || "") + "\nThey wrote: " + snippet + (opts.summary ? "\n\n" + opts.summary : ""),
+      pause: true, source: "manual", key: "reply", call: !dnc && j === 0,   // one warm call for the person, not one per enrollment
+      touch: opts.touch === false ? null : { type: "email", direction: "inbound", outcome: "replied", notes: snippet }
+    });
+    if (out.ok) any = true;
+  }
+  return { hit: hit, any: any };
+}
+
+module.exports = { _notBelow: notBelow, markWarm: markWarm, handleReply: handleReply, isAutoReply: isAutoReply, addrOf: addrOf, addrsOf: addrsOf,
+  ENR_SELECT: ENR_SELECT, orgId: orgId, logRun: logRun, caller: caller };

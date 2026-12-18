@@ -1,5 +1,10 @@
 // Vantage — bd-replies (Netlify SCHEDULED function; also "Check now" from BD).
 //
+// FALLBACK ONLY. Since the CRM, replies are read from each broker's own
+// connected Gmail by crm-mail-sync. This older single-mailbox reader runs only
+// while nobody has connected Gmail in the CRM; once anyone has, it steps aside
+// (so a reply is never handled twice). Both use _warm.handleReply.
+//
 // Reply detection. Looks in the Gmail mailbox that outreach replies land in for
 // messages FROM anyone currently in outreach. A reply stops that person's
 // sequence, marks them warm, and puts a call on today's list with the first
@@ -35,10 +40,13 @@ async function gmail(tok, path) {
   if (!res.ok) throw new Error("Gmail " + res.status + " on " + path.split("?")[0]);
   return res.json();
 }
-// "Pat Example <pat@example.com>" -> "pat@example.com"
-function addrOf(from) {
-  const m = /<([^>]+)>/.exec(String(from || ""));
-  return (m ? m[1] : String(from || "")).trim().toLowerCase();
+const addrOf = warm.addrOf;
+
+// true when any teammate has connected Gmail in the CRM (crm-mail-sync then
+// reads replies). A missing table (the CRM isn't installed) means no.
+async function crmMailboxesConnected(org) {
+  const r = await sb.rest("crm_mailboxes?org_id=eq." + org + "&status=eq.connected&select=id&limit=1");
+  return r.ok && Array.isArray(r.data) && r.data.length > 0;
 }
 
 exports.handler = async (event) => {
@@ -46,6 +54,9 @@ exports.handler = async (event) => {
   if (!who) return { statusCode: 401, body: "unauthorized" };
   const org = await warm.orgId();
   if (!org) return okJSON({ ok: false, error: "No org found." });
+  if (await crmMailboxesConnected(org)) {
+    return okJSON({ ok: true, skipped: "Replies are read from each teammate's connected Gmail in the CRM now." });
+  }
   if (!configured()) {
     return okJSON({ ok: false, error: "Gmail isn't connected yet (GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN)." });
   }
@@ -86,34 +97,15 @@ exports.handler = async (event) => {
         const msg = await gmail(tok, "messages/" + m.id + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Auto-Submitted");
         checked++;
         const h = {}; ((msg.payload && msg.payload.headers) || []).forEach((x) => { h[x.name.toLowerCase()] = x.value; });
-        // out-of-office and other machine replies are not a person raising their hand
-        if (h["auto-submitted"] && h["auto-submitted"].toLowerCase() !== "no") continue;
-        if (/^(automatic reply|auto[- ]?reply|out of (the )?office|undeliverable|delivery status)/i.test(h.subject || "")) continue;
+        if (warm.isAutoReply(h)) continue;
         const list2 = byEmail[addrOf(h.from)];
         if (!list2) continue;
-        // mail from before they were put in outreach is not a reply to it
-        const hit = list2.filter((enr) => !(msg.internalDate && enr.enrolled_at && Number(msg.internalDate) < Date.parse(enr.enrolled_at)));
-        if (!hit.length) continue;
+        const out = await warm.handleReply(org, list2, { subject: h.subject, snippet: msg.snippet, internalDate: msg.internalDate }, { touch: true });
+        if (!out.hit.length) continue;
         // one reply is enough for each enrollment it answers
-        const rest = list2.filter((enr) => hit.indexOf(enr) < 0);
+        const rest = list2.filter((enr) => out.hit.indexOf(enr) < 0);
         if (rest.length) byEmail[addrOf(h.from)] = rest; else delete byEmail[addrOf(h.from)];
-        const snippet = String(msg.snippet || "").replace(/\s+/g, " ").slice(0, 200);
-        let any = false;
-        for (let j = 0; j < hit.length; j++) {
-          const enr = hit[j];
-          // a do-not-contact company's reply is recorded, but no call is put on Today
-          const dnc = !!(enr.company && enr.company.status === "do_not_contact");
-          // The roster above was read before this loop; a meeting may have been
-          // logged since. markWarm moves status forward only (never meeting ->
-          // responded), for the enrollment and the tenancy, so the reply is
-          // recorded without undoing a later stage.
-          const out = await warm.markWarm(org, enr, Object.assign({
-            reason: "Replied to your email", detail: "Subject: " + (h.subject || "") + "\nThey wrote: " + snippet,
-            pause: true, source: "manual", key: "reply", call: !dnc,
-            touch: { type: "email", direction: "inbound", outcome: "replied", notes: snippet }
-          }, j > 0 ? { call: false } : {}));   // one warm call for the person, not one per enrollment
-          if (out.ok) any = true;
-        }
+        const any = out.any;
         if (any) replies++;
       }
     }

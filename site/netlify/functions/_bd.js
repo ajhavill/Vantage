@@ -1,5 +1,11 @@
 // Shared BD cadence logic for Vantage functions (bd-cadence, bd-queue-act,
-// bd-overview) and for tools/bd-test.js. Pure — no I/O, no env vars.
+// bd-overview, the CRM sequence functions) and for tools/bd-test.js and
+// tools/crm-sequences.test.js. Pure — no I/O, no env vars.
+//
+// A "program" is what the CRM calls a sequence: the bd_templates rows that
+// share a `program` key. Steps are email, call, printed mail or a LinkedIn
+// reminder; only emails can ever go out on their own (crm-autosend), and only
+// once the sequence is approved.
 //
 // Since the program BUILDER (bd-builder.sql), the program definition lives in
 // bd_templates rows: label, day_offset (ordering truth), touch_type, copy, and
@@ -10,10 +16,11 @@
 // TWO calls: Andrew's rule is at most two cold calls per program; any further
 // call comes from a warm signal.
 //
-// State contract (unchanged): HubSpot marketing_program_step = the POSITION of
-// the last COMPLETED step (1-based, empty/0 = not started); next_touch_date is
-// when the next touch is due. Completing queue position P sets step=P and
+// State contract: prospect_enrollments.step = the POSITION of the last
+// COMPLETED step (1-based, 0 = not started); next_touch_date is when the next
+// touch is due. Completing queue position P sets step=P and
 // next_touch_date = today + (steps[P].day_offset - steps[P-1].day_offset).
+// (HubSpot used to hold the same state; HubSpot is retired and its path removed.)
 //
 // Files prefixed with "_" are NOT deployed as their own functions by Netlify.
 
@@ -36,10 +43,12 @@ var DEFAULT_STEPS = [
 // means no program: [] (the engine then drafts nothing).
 // A row's collateral comes from attachment_path, or from the asset it points at
 // (asset_id -> bd_assets.file_path, read as the embedded `asset`).
+var STEP_TYPES = ["email", "call", "mail", "linkedin"];
+function stepType(t) { return STEP_TYPES.indexOf(t) >= 0 ? t : "email"; }
 function stepsFrom(rows) {
   var list = (rows || []).slice().filter(function (r) {
     if (!r || !(r.body != null || r.label)) return false;
-    var type = ["email", "call", "mail"].indexOf(r.touch_type) >= 0 ? r.touch_type : "email";
+    var type = stepType(r.touch_type);
     return type !== "email" || !!String(r.body || "").trim();
   });
   if (!list.length) return [];
@@ -54,7 +63,7 @@ function stepsFrom(rows) {
       pos: i + 1,
       id: r.id || null,
       day_offset: r.day_offset != null ? r.day_offset : (i ? list[i - 1].day_offset + 7 : 1),
-      type: ["email", "call", "mail"].indexOf(r.touch_type) >= 0 ? r.touch_type : "email",
+      type: stepType(r.touch_type),
       label: r.label || ("Step " + (i + 1)),
       subject: r.subject || null,
       body: r.body || r.label || "",
@@ -111,15 +120,6 @@ function weekday(d) {
   return day === 6 ? addDays(d, 2) : day === 0 ? addDays(d, 1) : d;
 }
 
-// Program states that PAUSE the cadence (matched loosely so we never depend on
-// HubSpot internal option names). "None" = not being marketed — skip.
-function isPaused(status) {
-  var s = String(status || "").toLowerCase();
-  if (!s) return false;
-  if (/^none$/.test(s.trim())) return true;
-  return /respond|meeting|convert|never/.test(s);
-}
-
 // {{merge}} fields. Unknown fields render as "" so a template never ships
 // literal braces to a prospect.
 function mergeTemplate(str, ctx) {
@@ -137,75 +137,8 @@ function toDate(s) {
 function iso(d) { return d.toISOString().slice(0, 10); }
 function addDays(d, n) { return new Date(d.getTime() + n * 86400000); }
 
-// Decide which queue rows to draft today. contacts = HubSpot contact objects
-// ({id, properties:{...}}), steps = stepsFrom(bd_templates rows), today = Date
-// at UTC midnight. Returns { rows: [...], skipped: [{id, why}] }.
-function planTouches(contacts, steps, today) {
-  steps = steps || DEFAULT_STEPS;
-  if (!steps.length) return { rows: [], skipped: (contacts || []).map(function (c) { return { id: c && c.id, why: "the program has no steps" }; }) };
-  var last = steps.length;
-  var rows = [], skipped = [];
-  (contacts || []).forEach(function (c) {
-    var p = (c && c.properties) || {};
-    var id = c && c.id;
-    if (!id) return;
-    if (isPaused(p.marketing_program_status)) { skipped.push({ id: id, why: "paused: " + p.marketing_program_status }); return; }
-
-    var due = toDate(p.next_touch_date);
-    if (!due || due.getTime() > today.getTime()) { skipped.push({ id: id, why: "not due" }); return; }
-
-    var done = parseInt(p.marketing_program_step, 10);
-    if (!isFinite(done) || done < 0) done = 0;
-    // c.last_key / c.last_step (optional): their last completed program touch.
-    // While HubSpot still records the position that touch was drafted at, its
-    // step/calendar tag says where they stand in the CURRENT program (builder
-    // edits move positions; see doneFromKey). A step changed by hand in HubSpot
-    // no longer matches, and the stored position wins.
-    if (c.last_key && parseInt(c.last_step, 10) === done) {
-      var fromKey = doneFromKey(c.last_key, steps);
-      if (fromKey != null) done = fromKey;
-    }
-    if (done >= last) { skipped.push({ id: id, why: "program complete" }); return; }
-
-    var step = steps[done]; // next undone step (0-indexed array, 1-based pos)
-    if (step.type === "mail" && String(p.do_not_mail).toLowerCase() === "true") { skipped.push({ id: id, why: "do_not_mail" }); return; }
-    if (step.type === "call" && String(p.do_not_call_vantage).toLowerCase() === "true") { skipped.push({ id: id, why: "do_not_call" }); return; }
-
-    var first = p.firstname || (p.email ? p.email.split("@")[0] : "");
-    var ctx = {
-      first_name: first,
-      last_name: p.lastname || "",
-      company: p.company || p.company_name || "",
-      submarket: p.submarket || "",
-      title: p.jobtitle || ""
-    };
-    var subject = step.type === "email" ? mergeTemplate(step.subject || step.label, ctx) : null;
-    var body = mergeTemplate(step.body || step.label, ctx);
-
-    rows.push({
-      hs_contact_id: String(id),
-      hs_company_id: p.associatedcompanyid ? String(p.associatedcompanyid) : null,
-      contact_name: ((p.firstname || "") + " " + (p.lastname || "")).trim() || p.email || ("Contact " + id),
-      company_name: ctx.company || null,
-      email: p.email || null,
-      phone: p.phone || p.mobilephone || null,
-      touch_type: step.type,
-      source: "cadence",
-      step: step.pos,
-      step_label: "Step " + step.pos + "/" + last + " — " + step.label,
-      due_date: iso(due),
-      subject: subject,
-      body: body,
-      attachment_path: step.attachment_path || null,
-      status: "pending",
-      dedup_key: id + "|" + step.pos + "|" + iso(due) + (step.id ? stepTag(step) + "|" + calendarTag(steps, step.pos - 1) : "")
-    });
-  });
-  return { rows: rows, skipped: skipped };
-}
-
-// After completing queue position `pos` on `today`: what to write back to
-// HubSpot. done=true means the program just finished — no further touches.
+// After completing queue position `pos` on `today`: the person's new place in
+// the program. done=true means the program just finished — no further touches.
 function advance(pos, steps, today) {
   steps = steps && steps.length ? steps : DEFAULT_STEPS;
   var last = steps.length;
@@ -218,13 +151,13 @@ function advance(pos, steps, today) {
     step: s,
     done: false,
     next_touch_date: iso(weekday(addDays(today, gap))),
-    next_touch_type: next.type.charAt(0).toUpperCase() + next.type.slice(1) // Call / Email / Mail
+    next_touch_type: next.type.charAt(0).toUpperCase() + next.type.slice(1) // Call / Email / Mail / Linkedin
   };
 }
 
 /* ------------------------------------------------------------------------
- * Prospect-driven outreach (prospect_enrollments instead of HubSpot fields).
- * Same step contract: enrollment.step = position of the last COMPLETED step.
+ * Prospect-driven outreach (prospect_enrollments).
+ * enrollment.step = position of the last COMPLETED step.
  * ---------------------------------------------------------------------- */
 
 // Can this step be done for this contact at all? Returns null when it can,
@@ -409,6 +342,63 @@ function pickContact(contacts) {
   return list[0];
 }
 
-module.exports = { DEFAULT_STEPS: DEFAULT_STEPS, stepsFrom: stepsFrom, isPlaceholderEmail: isPlaceholderEmail, doneFromKey: doneFromKey, weekday: weekday, isPaused: isPaused, mergeTemplate: mergeTemplate, planTouches: planTouches, advance: advance, toDate: toDate, iso: iso, addDays: addDays,
+/* ------------------------------------------------------------------------
+ * CRM sequences: merge fields, approval fingerprint, start dates, send window
+ * ---------------------------------------------------------------------- */
+
+// The {{fields}} planProspectTouches fills (the sequence builder lists these).
+var MERGE_FIELDS = [
+  { key: "first_name", label: "First name" },
+  { key: "last_name", label: "Last name" },
+  { key: "company", label: "Company" },
+  { key: "title", label: "Job title" },
+  { key: "submarket", label: "Submarket (or city) of their building" },
+  { key: "building", label: "Building address" },
+  { key: "suite", label: "Suite" }
+];
+
+// A fingerprint of a program's steps (its bd_templates rows), taken when the
+// sequence is approved. If any step changes afterwards the fingerprint no
+// longer matches and nothing goes out on its own until it is approved again.
+// Order-independent of how the rows were read; covers everything that decides
+// what is sent and when.
+function stepsHash(rows) {
+  var canon = (rows || []).filter(Boolean).map(function (r) {
+    return [r.day_offset == null ? null : Number(r.day_offset), stepType(r.touch_type), r.label || "", r.subject || "",
+      r.body || "", r.attachment_path || "", r.asset_id || ""];
+  });
+  canon.sort(function (a, b) { var x = JSON.stringify(a), y = JSON.stringify(b); return x < y ? -1 : x > y ? 1 : 0; });
+  return require("crypto").createHash("sha256").update(JSON.stringify(canon)).digest("hex");
+}
+
+// The n-th start slot: `perDay` people per weekday, starting `today` (or the
+// next weekday if today is a weekend). Same rule bd-prospects uses.
+function startDate(today, index, perDay) {
+  var d = new Date(today.getTime());
+  var left = Math.floor(index / Math.max(1, perDay || 1));
+  function weekend(x) { return x.getUTCDay() === 0 || x.getUTCDay() === 6; }
+  while (weekend(d)) d = addDays(d, 1);
+  while (left > 0) { d = addDays(d, 1); if (!weekend(d)) left--; }
+  return iso(d);
+}
+
+// Where `now` falls in the firm's time zone: the local date, weekday (0=Sun)
+// and hour, and whether it is inside sending hours (weekdays, 8am to 6pm).
+function localClock(now, tz) {
+  var parts = {};
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz || "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", hour12: false, weekday: "short" }).formatToParts(now).forEach(function (p) { parts[p.type] = p.value; });
+  } catch (e) {
+    return localClock(now, "America/Los_Angeles");
+  }
+  var hour = parseInt(parts.hour, 10) % 24;
+  var dow = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday);
+  var today = parts.year + "-" + parts.month + "-" + parts.day;
+  return { today: today, weekday: dow, hour: hour, sending: dow >= 1 && dow <= 5 && hour >= 8 && hour < 18 };
+}
+
+module.exports = { DEFAULT_STEPS: DEFAULT_STEPS, STEP_TYPES: STEP_TYPES, stepsFrom: stepsFrom, isPlaceholderEmail: isPlaceholderEmail, doneFromKey: doneFromKey, weekday: weekday, mergeTemplate: mergeTemplate, advance: advance, toDate: toDate, iso: iso, addDays: addDays,
   stepBlocked: stepBlocked, nextAllowedStep: nextAllowedStep, planProspectTouches: planProspectTouches, pickContact: pickContact,
-  mailAddress: mailAddress, plainCompanyName: plainCompanyName, newsMatches: newsMatches, parseRss: parseRss, titleRank: titleRank };
+  mailAddress: mailAddress, plainCompanyName: plainCompanyName, newsMatches: newsMatches, parseRss: parseRss, titleRank: titleRank,
+  MERGE_FIELDS: MERGE_FIELDS, stepsHash: stepsHash, startDate: startDate, localClock: localClock };
