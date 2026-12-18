@@ -375,6 +375,10 @@ async function processSubmission(form, v, ctx) {
   // marketing list (only if crm-marketing.sql is installed and the form names one)
   if (form.add_to_list_id) {
     try {
+      // only a static list in the form's own firm takes members (a smart list is a filter)
+      const lr = await sb.rest("crm_lists?id=eq." + enc(form.add_to_list_id) + "&org_id=eq." + enc(orgId) + "&select=id,kind&limit=1");
+      const list = first(lr);
+      if (!list || list.kind !== "static") throw new Error("not a static list");
       await sb.rest("crm_list_members?on_conflict=list_id,contact_id", {
         method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=minimal" },
         body: JSON.stringify({ org_id: orgId, list_id: form.add_to_list_id, contact_id: person.id })

@@ -46,6 +46,7 @@
       ".cmk-banner{background:#FFF4DE;border:1px solid #F3D9A4;color:#6B4A00;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px}",
       ".cmk-banner ul{margin:6px 0 0 18px;padding:0}",
       ".cmk-ed{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}",
+      ".cmk-ed>*{min-width:0}",
       ".cmk-pv{position:sticky;top:12px}",
       ".cmk-frame{background:#E9E6DF;border:1px solid var(--line);border-radius:12px;overflow:auto;height:72vh;display:flex;justify-content:center}",
       ".cmk-frame iframe{border:0;background:#fff;height:100%;width:100%;max-width:640px;transition:max-width .2s}",
@@ -69,13 +70,13 @@
       ".cmk-chips label{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;border:1px solid var(--line-2);border-radius:999px;padding:4px 10px;cursor:pointer;background:var(--paper)}",
       ".cmk-rule{display:grid;grid-template-columns:200px 130px minmax(0,1fr) 34px;gap:8px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line)}",
       ".cmk-rule:last-child{border-bottom:0}",
-      ".cmk-check li{list-style:none;margin:0 0 6px;font-size:13px}",
+      ".cmk-check li{list-style:none;margin:0 0 6px;font-size:13px;overflow-wrap:anywhere}",
       ".cmk-check{padding:0;margin:0}",
-      ".cmk-logo{max-height:48px;max-width:200px;display:block;margin:6px 0}",
-      ".cmk-colors{display:grid;grid-template-columns:repeat(3,1fr);gap:0 12px}",
+      ".cmk-logo{max-height:48px;max-width:min(200px,100%);display:block;margin:6px 0}",
+      ".cmk-colors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px}",
       ".cmk-colors input[type=color]{width:100%;height:36px;border:1px solid var(--line-2);border-radius:8px;padding:2px;background:var(--paper)}",
       ".cmk-saved{font-size:12px;color:var(--ink-faint)}",
-      "@media(max-width:900px){.cmk-ed{grid-template-columns:1fr}.cmk-pv{position:static}.cmk-frame{height:60vh}.cmk-rule{grid-template-columns:1fr 1fr}.cmk-colors{grid-template-columns:1fr 1fr}}"
+      "@media(max-width:900px){.cmk-ed{grid-template-columns:minmax(0,1fr)}.cmk-frame iframe{min-width:0}.cmk-pv .cmk-row{flex-wrap:wrap}.cmk-pv{position:static}.cmk-frame{height:60vh}.cmk-rule{grid-template-columns:1fr 1fr}.cmk-colors{grid-template-columns:repeat(2,minmax(0,1fr))}}"
     ].join("\n");
     document.head.appendChild(s);
   }
@@ -572,8 +573,14 @@
   function renderLists(el) {
     var fr = frame(el, "lists", "Lists", "Static lists you add people to, and smart segments that keep themselves up to date.", '<button class="crm-btn primary" id="lNew">New list</button>');
     fr.actions.querySelector("#lNew").onclick = function () { newList(); };
-    return Promise.all([q(sb().from("crm_lists").select("id,name,kind,description,owner_id,updated_at").order("name")), q(sb().from("crm_list_members").select("list_id"))]).then(function (r) {
-      var counts = {}; r[1].forEach(function (m) { counts[m.list_id] = (counts[m.list_id] || 0) + 1; });
+    // one exact count per static list (reading member rows would stop at the API's row cap)
+    return q(sb().from("crm_lists").select("id,name,kind,description,owner_id,updated_at").order("name")).then(function (lists) {
+      return Promise.all(lists.map(function (l) {
+        if (l.kind === "smart") return Promise.resolve(null);
+        return sb().from("crm_list_members").select("id", { count: "exact", head: true }).eq("list_id", l.id).then(function (res) { return res && !res.error ? res.count : null; }, function () { return null; });
+      })).then(function (ns) { var counts = {}; lists.forEach(function (l, i) { counts[l.id] = ns[i]; }); return [lists, counts]; });
+    }).then(function (r) {
+      var counts = r[1];
       CRM.table(fr.body, [
         { key: "name", label: "List", render: function (l) { return "<b>" + esc(l.name) + "</b>" + (l.description ? '<span class="sub">' + esc(l.description) + "</span>" : ""); } },
         { key: "kind", label: "Kind", render: function (l) { return l.kind === "smart" ? CRM.badge("Smart", "blue") : CRM.badge("Static"); } },

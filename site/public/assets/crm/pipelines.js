@@ -168,7 +168,14 @@
         });
       },
       save: function (item, stage) {
-        return CRM.q(CRM.sb.from("prospect_tenancies").update({ outreach_status: stage.key }).eq("id", item.id).select("id").single());
+        return CRM.q(CRM.sb.from("prospect_tenancies").update({ outreach_status: stage.key }).eq("id", item.id).select("id").single()).then(function (r) {
+          // the company's people in a sequence follow the card (server side: stops sends, forward only)
+          if (["responded", "meeting", "client", "stopped"].indexOf(stage.key) < 0) return r;
+          return CRM.api("crm-sequences", { action: "tenancy_stage", tenancy_id: item.id, to: stage.key }).then(function (res) {
+            if (res && res.ok === false) CRM.toast("The card moved, but their sequence wasn't changed: " + (res.error || "try again"), "err");
+            return r;
+          }, function () { CRM.toast("The card moved, but their sequence couldn't be updated. Stop it from their page.", "err"); return r; });
+        });
       },
       open: function (item) { if (item.company_id) CRM.go("company/" + item.company_id); },
       valueLabel: "Est. commission"
@@ -242,7 +249,7 @@
         return askReason(item.title);
       },
       after: function (item, stage) {
-        if (pipeline === "renewals" && stage.outcome === "won") offerDeal(item);
+        if (pipeline === "renewals" && stage.outcome === "won" && CRM.canSeeMoney()) offerDeal(item);   // assistants never reach Deals
       },
       open: function (item, board) { oppEditor(ad, item.raw, board); },
       valueLabel: "Est. value"
@@ -303,7 +310,7 @@
       "</div>" +
       (!isNew && cur && cur.outcome === "lost" ? '<div class="crm-field"><label>Why it was lost</label><input type="text" name="lost_reason" maxlength="300" value="' + CRM.esc(o.lost_reason || "") + '"></div>' : "") +
       '<div class="crm-field"><label>Notes</label><textarea name="notes" maxlength="5000">' + CRM.esc(o.notes || "") + "</textarea></div>" +
-      (!isNew && pipeline === "renewals" && cur && cur.outcome === "won" ? '<p><a class="crm-btn" href="deals.html">Start a deal</a></p>' : "") +
+      (!isNew && pipeline === "renewals" && cur && cur.outcome === "won" && CRM.canSeeMoney() ? '<p><a class="crm-btn" href="deals.html">Start a deal</a></p>' : "") +
       (!isNew ? '<p><button type="button" class="crm-btn sm" data-x="task">+ Add a task for this</button></p>' : "");
 
     var wonStage = stages.filter(function (s) { return s.outcome === "won"; })[0];

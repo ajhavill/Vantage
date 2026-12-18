@@ -4,9 +4,9 @@
 //
 // Actions:
 //   save — update an email draft's subject/body (no state change)
-//   send — email rows: send from the broker's connected Gmail when they have one
-//          (crm_mailboxes), else via Resend from RESEND_FROM/EMAIL_FROM as before;
-//          mark sent, advance
+//   send — email rows: send from the person's owner's connected Gmail (else the
+//          clicker's; crm_mailboxes), taking a slot of that Gmail's daily cap;
+//          else via Resend from RESEND_FROM/EMAIL_FROM as before; mark sent, advance
 //   done — call/mail/LinkedIn rows: mark completed, advance
 //   done_many — { ids } mark a batch of letters printed and mailed (print batch)
 //   skip — mark skipped and move the person on to their next step
@@ -212,8 +212,33 @@ exports.handler = async (event) => {
     if (row.touch_type !== "email") return okJSON({ error: "Only email touches can be sent — use 'done' for calls, letters and LinkedIn steps." });
     if (row.status === "sent") return okJSON({ error: "Already sent." });
     if (!actionable(row)) return okJSON({ error: "This email is no longer waiting to go out (it was " + row.status + ") — nothing was sent." });
-    const mailbox = await outreach.mailboxFor(user.id);
-    const res = await outreach.sendQueueRow(row, { orgId: orgId, mailbox: mailbox });
+    // From the person's OWNER's connected Gmail (the address they've been hearing
+    // from), else the clicker's own Gmail, else Resend as before. A Gmail send
+    // takes a slot of that mailbox's daily cap, like Approve-all and crm-autosend.
+    let mailbox = null;
+    if (/^[0-9a-f-]{36}$/i.test(String(row.prospect_contact_id || ""))) {
+      const cr = await sb.rest("prospect_contacts?org_id=eq." + orgId + "&id=eq." + row.prospect_contact_id + "&select=owner_id&limit=1");
+      const owner = cr.ok && Array.isArray(cr.data) && cr.data[0] ? cr.data[0].owner_id : null;
+      if (owner && owner !== user.id) mailbox = await outreach.mailboxFor(owner);
+    }
+    if (!mailbox) mailbox = await outreach.mailboxFor(user.id);
+    let took = false, day = null, cap = 50;
+    if (mailbox) {
+      const sr = await sb.rest("crm_settings?org_id=eq." + orgId + "&select=gmail_daily_cap,timezone&limit=1");
+      const settings = (sr.ok && Array.isArray(sr.data) && sr.data[0]) || {};
+      cap = Math.max(1, Math.min(500, parseInt(settings.gmail_daily_cap, 10) || 50));
+      day = bd.localClock(new Date(), settings.timezone).today;
+    }
+    const res = await outreach.sendQueueRow(row, {
+      orgId: orgId, mailbox: mailbox,
+      onClaim: mailbox ? async () => {
+        const t = await sb.rest("rpc/crm_take_send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_mailbox: mailbox.id, p_day: day, p_cap: cap }) });
+        took = t.ok && t.data === true;
+        return took;
+      } : undefined
+    });
+    if (res.capped) return okJSON({ error: "Today's limit of " + cap + " emails from " + mailbox.address + " is reached. It can go out next business day.", capped: true });
+    if (res.sendFailed && took) await sb.rest("rpc/crm_return_send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_mailbox: mailbox.id, p_day: day }) });
     if (!res.ok) return okJSON({ error: res.error });
     return okJSON({ ok: true, row: res.row, advanced: res.advanced, programDone: res.programDone, via: res.via });
   }

@@ -450,6 +450,7 @@
       ".rc-bulk select,.rc-bulk input{width:auto!important;min-width:120px;padding:6px 8px!important}",
       ".rc-bulk .crm-btn{padding:6px 10px}",
       ".rc-bulk .n{font:700 13px Hanken Grotesk;margin-right:4px}",
+      ".rc-ai{background:var(--accent-soft,#F5EFE3);border-radius:8px;padding:6px 9px;margin-top:4px}",
       ".rc-tbl td.rc-cb,.rc-tbl th.rc-cb{width:34px;padding-right:0}",
       ".rc-tbl input[type=checkbox]{width:18px;height:18px}",
       ".rc-tbl a.rc-nm{font-weight:700;color:var(--ink);text-decoration:none}",
@@ -729,7 +730,12 @@
       var b = el.querySelector('[data-a="' + i + '"]');
       if (b) b.onclick = function () {
         b.disabled = true;
-        Promise.resolve(a.run(Object.keys(st.sel), el)).then(function (changed) { b.disabled = false; if (changed !== false) onDone(true); }, function (e) { b.disabled = false; fail(e); });
+        // the button always comes back, even when an action throws before it returns a promise
+        var p;
+        try { p = Promise.resolve(a.run(Object.keys(st.sel), el)); }
+        catch (e) { p = Promise.reject(e); }
+        finally { if (!p) b.disabled = false; }
+        p.then(function (changed) { b.disabled = false; if (changed !== false) onDone(true); }, function (e) { b.disabled = false; fail(e); });
       };
     });
   }
@@ -828,7 +834,15 @@
       var list;
       function actions() {
         var a = [bulkOwner("prospect_companies", byId, "companies"), bulkTag("prospect_companies", byId, "companies")];
-        if (typeof CRM.addToList === "function") a.push({ label: "Add to list", run: function (ids) { return Promise.resolve(CRM.addToList({ company_ids: ids })).then(function () { return false; }); } });
+        if (typeof CRM.addToList === "function") a.push({ label: "Add to list", run: function (ids) {
+          // lists hold people: add everyone at the chosen companies
+          var parts = []; for (var i = 0; i < ids.length; i += 200) parts.push(ids.slice(i, i + 200));
+          return Promise.all(parts.map(function (part) { return CRM.q(CRM.sb.from("prospect_contacts").select("id").in("company_id", part).limit(5000)); })).then(function (r) {
+            var cids = [].concat.apply([], r.map(function (rows) { return (rows || []).map(function (x) { return x.id; }); }));
+            if (!cids.length) { CRM.toast("Those companies have no people yet.", "err"); return false; }
+            return Promise.resolve(CRM.addToList(cids)).then(function () { return false; });
+          });
+        } });
         return a;
       }
       function onSelect() { bulkBar(bulkEl, st, actions(), function (changed) { if (changed) st.sel = {}; list.redraw(filtered()); onSelect(); }); }
@@ -917,7 +931,7 @@
       var list;
       function actions() {
         var a = [bulkOwner("prospect_contacts", byId, "people"), bulkTag("prospect_contacts", byId, "people")];
-        if (typeof CRM.addToList === "function") a.push({ label: "Add to list", run: function (ids) { return Promise.resolve(CRM.addToList({ contact_ids: ids })).then(function () { return false; }); } });
+        if (typeof CRM.addToList === "function") a.push({ label: "Add to list", run: function (ids) { return Promise.resolve(CRM.addToList(ids.slice())).then(function () { return false; }); } });
         if (typeof CRM.enrollInSequence === "function") a.push({ label: "Enroll in sequence", run: function (ids) {
           var mine = ids.filter(function (id) { return byId[id] && canEnroll(byId[id].owner_id); });
           var skipped = ids.length - mine.length;
@@ -1011,13 +1025,19 @@
       if (t.subject) h += '<div class="body"><b>' + E(t.subject) + "</b></div>";
       var text = t.notes || (!t.email_id && t.body ? htmlToText(t.body) : "");
       if (text) h += '<div class="body">' + E(text.length > 800 ? text.slice(0, 800) + "…" : text) + "</div>";
+      // Claude's read of a reply (crm-mail-sync): summary + suggested next step
+      var m = t.meta || {};
+      if (t.touch_type === "email" && t.direction === "inbound" && (m.summary || m.next_step)) {
+        h += '<div class="body rc-ai">' + (m.summary ? "<b>Summary:</b> " + E(String(m.summary).slice(0, 600)) : "") +
+          (m.next_step ? (m.summary ? "<br>" : "") + "<b>Next step:</b> " + E(String(m.next_step).slice(0, 300)) : "") + "</div>";
+      }
       if (t.email_id) h += '<button class="crm-btn sm ghost rc-showmail" data-e="' + t.email_id + '" style="padding-left:0">Show email</button><div class="rc-mail"></div>';
       return h + "</div></li>";
     }
 
     function load() {
       return ready.then(function () {
-        var q = CRM.sb.from("prospect_touches").select("id,company_id,contact_id,touch_type,direction,occurred_at,outcome,notes,subject,body,email_id,source,created_by,contact:prospect_contacts(full_name)")
+        var q = CRM.sb.from("prospect_touches").select("id,company_id,contact_id,touch_type,direction,occurred_at,outcome,notes,subject,body,email_id,source,meta,created_by,contact:prospect_contacts(full_name)")
           .order("occurred_at", { ascending: false }).range(0, st.limit);
         q = st.contactId ? q.eq("contact_id", st.contactId) : q.eq("company_id", st.companyId);
         return CRM.q(q);
@@ -1061,7 +1081,21 @@
   };
 
   /* ================================================================ tasks card */
+  // Every tasks card on screen redraws (with its "Next step" line) when a task
+  // is added, edited or ticked anywhere: the task form, Today, or this card.
+  var mountedTasks = [], tasksListening = false;
+  function listenTasks() {
+    if (tasksListening) return;
+    tasksListening = true;
+    CRM.on("task:changed", function () {
+      mountedTasks = mountedTasks.filter(function (m) { return document.body.contains(m.el); });
+      mountedTasks.forEach(function (m) { renderTasks(m.el, m.filter, m.ctx); });
+    });
+  }
   function renderTasks(el, filter, ctx) {
+    listenTasks();
+    var known = mountedTasks.filter(function (m) { return m.el === el; })[0];
+    if (known) { known.filter = filter; known.ctx = ctx; } else mountedTasks.push({ el: el, filter: filter, ctx: ctx });
     var q = CRM.sb.from("crm_tasks").select("id,title,kind,due_date,owner_id,contact_id,priority,contact:prospect_contacts(full_name)").eq("done", false)
       .order("due_date", { ascending: true, nullsFirst: false }).limit(50);
     q = filter.contact_id ? q.eq("contact_id", filter.contact_id) : q.eq("company_id", filter.company_id);
@@ -1076,7 +1110,8 @@
         cb.onchange = function () {
           cb.disabled = true;
           CRM.q(CRM.sb.from("crm_tasks").update({ done: true }).eq("id", cb.getAttribute("data-id"))).then(function () {
-            CRM.toast("Done"); CRM.emit("task:done", { id: cb.getAttribute("data-id") }); renderTasks(el, filter, ctx);
+            CRM.toast("Done"); CRM.emit("task:done", { id: cb.getAttribute("data-id") });
+            CRM.emit("task:changed", { id: cb.getAttribute("data-id"), done: true });   // redraws this card and the next-step line
           }, function (e) { cb.disabled = false; cb.checked = false; fail(e); });
         };
       });
@@ -1098,7 +1133,7 @@
           var d = CRM.formData(f);
           if (!d.title) { CRM.toast("Name the task first.", "err"); return; }
           var row = { org_id: CRM.me.org_id, title: d.title, due_date: d.due_date, kind: d.kind || "todo", owner_id: d.owner_id || CRM.me.id, company_id: filter.company_id || null, contact_id: filter.contact_id || null };
-          CRM.q(CRM.sb.from("crm_tasks").insert(row).select().single()).then(function (t) { CRM.toast("Task added"); CRM.emit("task:added", t); renderTasks(el, filter, ctx); }, fail);
+          CRM.q(CRM.sb.from("crm_tasks").insert(row).select().single()).then(function (t) { CRM.toast("Task added"); CRM.emit("task:added", t); CRM.emit("task:changed", t); }, fail);
         };
         f.querySelector("input").focus();
       };
@@ -1431,8 +1466,8 @@
       ];
       if (money) {
         var dq = [];
-        if (c.hs_company_id) dq.push(CRM.q(CRM.sb.from("deals").select("id,client_name,stage").eq("hs_company_id", c.hs_company_id).limit(20)).catch(function () { return []; }));
-        dq.push(CRM.q(CRM.sb.from("deals").select("id,client_name,stage").eq("company_id", c.id).limit(20)).catch(function () { return []; }));
+        // deals carry the client key in hs_company_id (clients.js clientKey: the HubSpot id, else the CRM company id)
+        dq.push(CRM.q(CRM.sb.from("deals").select("id,client_name,stage").eq("hs_company_id", (c.hs_company_id != null && String(c.hs_company_id).trim()) || String(c.id)).limit(20)).catch(function () { return []; }));
         dq.push(CRM.q(CRM.sb.from("deals").select("id,client_name,stage").ilike("client_name", c.name.replace(/[%_\\]/g, "\\$&")).limit(20)).catch(function () { return []; }));
         jobs.push(Promise.all(dq).then(function (r) { var seen = {}, out = []; r.forEach(function (rows) { (rows || []).forEach(function (d) { if (!seen[d.id]) { seen[d.id] = true; out.push(d); } }); }); return out; }));
       }
@@ -1636,9 +1671,20 @@
     renderCustom(el.querySelector("#pCustom .b"), "contact", p.custom, function (next) { return savePerson(p, { custom: next }); });
   }
 
+  var SUPP_WHY = { unsubscribed: "they unsubscribed", bounced: "their address bounced", complained: "they marked our email as spam", manual: "added by hand" };
+  // the firm's do-not-email row for this person's address (null when none, or before crm-marketing.sql)
+  function suppressionFor(p) {
+    var key = String(p.work_email || "").trim().toLowerCase();
+    if (!key) return Promise.resolve(null);
+    return CRM.q(CRM.sb.from("crm_suppressions").select("id,reason,created_at").eq("email_key", key).limit(1)).then(function (r) { return (r && r[0]) || null; }, function () { return null; });
+  }
   function drawMarketing(b, p) {
+    return suppressionFor(p).then(function (sup) { drawMarketingWith(b, p, sup); });
+  }
+  function drawMarketingWith(b, p, sup) {
     var s = p.marketing_status || "none";
     var h = '<div class="rc-kv2"><div class="k">Status</div><div>' + mktBadge(s) + "</div>";
+    if (sup) h += '<div class="k">Do-not-email</div><div>On the firm\'s do-not-email list (' + E(SUPP_WHY[sup.reason] || sup.reason) + ")</div>";
     if (p.consent_source) h += '<div class="k">How they agreed</div><div>' + E(p.consent_source) + "</div>";
     if (p.consent_at) h += '<div class="k">Since</div><div>' + E(CRM.fmtDate(p.consent_at)) + "</div>";
     if (p.unsubscribed_at) h += '<div class="k">Unsubscribed</div><div>' + E(CRM.fmtDate(p.unsubscribed_at)) + "</div>";
@@ -1646,13 +1692,26 @@
     h += '<p class="rc-note">This is only for newsletters and campaigns. Personal emails from you are not affected.</p><div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">';
     if (s !== "subscribed") h += '<button class="crm-btn sm" id="rcSub">Mark subscribed</button>';
     if (s !== "unsubscribed") h += '<button class="crm-btn sm danger" id="rcUnsub">Unsubscribe</button>';
+    if (sup && CRM.isAdmin()) h += '<button class="crm-btn sm" id="rcLift">Lift do-not-email</button>';
     b.innerHTML = h + "</div>";
-    var sub = b.querySelector("#rcSub"), un = b.querySelector("#rcUnsub");
+    var sub = b.querySelector("#rcSub"), un = b.querySelector("#rcUnsub"), lift = b.querySelector("#rcLift");
+    if (lift) lift.onclick = function () {
+      CRM.confirm("Take " + (p.work_email || "this address") + " off the do-not-email list? Marketing email can reach them again once they're subscribed.", "Lift do-not-email", true).then(function (ok) {
+        if (!ok) return;
+        CRM.q(CRM.sb.from("crm_suppressions").delete().eq("id", sup.id).select("id")).then(function (gone) {
+          if (!gone || !gone.length) { CRM.toast("Only an admin can lift it.", "err"); return; }
+          CRM.logTouch({ org_id: CRM.me.org_id, company_id: p.company_id, contact_id: p.id, touch_type: "system", source: "manual",
+            notes: "Taken off the do-not-email list by " + CRM.teamName(CRM.me.id) + " (was: " + (SUPP_WHY[sup.reason] || sup.reason) + ")" }).catch(function () {});
+          CRM.toast("Lifted"); drawMarketing(b, p);
+        }, fail);
+      });
+    };
     if (sub) sub.onclick = function () {
       var wasOut = s === "unsubscribed" || s === "complained";
       if (!p.work_email) { CRM.toast("Add an email address first.", "err"); return; }
       CRM.modal({
-        title: "Mark subscribed", body: (wasOut ? '<p style="color:#B42318"><b>' + E(p.full_name) + " opted out" + (p.unsubscribed_at ? " on " + E(CRM.fmtDate(p.unsubscribed_at)) : "") + ".</b> Only re-subscribe them if they asked you to.</p>" : "") +
+        title: "Mark subscribed", body: (sup ? '<p style="color:#B42318"><b>This address stays on the firm\'s do-not-email list</b> (' + E(SUPP_WHY[sup.reason] || sup.reason) + "), so no marketing email goes to it until an admin lifts it" +
+            (CRM.isAdmin() ? " with <b>Lift do-not-email</b>" : "") + ".</p>" : "") + (wasOut ? '<p style="color:#B42318"><b>' + E(p.full_name) + " opted out" + (p.unsubscribed_at ? " on " + E(CRM.fmtDate(p.unsubscribed_at)) : "") + ".</b> Only re-subscribe them if they asked you to.</p>" : "") +
           '<div class="crm-field"><label>' + (wasOut ? "Why are you re-subscribing them? (required)" : "How did they agree to marketing email? (required)") + '</label><textarea name="note" placeholder="e.g. Asked to get the market report at lunch on Dec 3"></textarea></div>',
         actions: [{ label: "Cancel" }, { label: "Mark subscribed", primary: true, onClick: function (close, w) {
           var note = L.clean(w.querySelector("textarea").value);
@@ -1660,7 +1719,7 @@
           var patch = { marketing_status: "subscribed", consent_source: ("manual: " + note).slice(0, 300), consent_at: nowIso() };
           return savePerson(p, patch).then(function () {
             CRM.logTouch({ org_id: CRM.me.org_id, company_id: p.company_id, contact_id: p.id, touch_type: "system", source: "manual", notes: (wasOut ? "Re-subscribed to marketing email: " : "Subscribed to marketing email: ") + note }).catch(function () {});
-            CRM.toast("Subscribed"); drawMarketing(b, p);
+            CRM.toast(sup ? "Subscribed. The address stays on the do-not-email list until an admin lifts it." : "Subscribed"); drawMarketing(b, p);
           });
         } }]
       });
@@ -1946,7 +2005,7 @@
         summary(res);
         CRM.emit("import:done", res);
         if (o.toList && typeof CRM.addToList === "function" && res.contactIds.length) {
-          Promise.resolve(CRM.addToList({ contact_ids: res.contactIds.slice() })).catch(fail);
+          Promise.resolve(CRM.addToList(res.contactIds.slice())).catch(fail);
         }
       }, function (e) { fail(e); msg.textContent = "The import stopped: " + friendly(e) + ". Rows saved so far stay saved; importing the same file again skips them."; });
     }

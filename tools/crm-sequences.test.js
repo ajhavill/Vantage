@@ -30,6 +30,7 @@ const callback = require(FN + "crm-google-callback.js");
 const connect = require(FN + "crm-google-connect.js");
 const sendEmail = require(FN + "crm-send-email.js");
 const bdReplies = require(FN + "bd-replies.js");
+const queueAct = require(FN + "bd-queue-act.js");
 
 let n = 0, failed = 0;
 function ok(c, name) { n++; if (c) console.log("  ok " + n + " — " + name); else { failed++; console.error("FAIL " + n + " — " + name); } }
@@ -666,6 +667,47 @@ function decodeRaw(raw) { return Buffer.from(String(raw).replace(/-/g, "+").repl
   ok(res.ok === false && /bounced/.test(res.error) && G.sends.length === 0, "the composer refuses a suppressed bounced address");
   res = await sendAs({ contactId: cU, subject: "Hi", body: "Hello" });
   ok(res.ok && G.sends.length === 1, "…but sends to someone who only unsubscribed from marketing");
+
+  /* ---------- Today's single Send: owner's Gmail + the daily cap ---------- */
+  const act = async (tok, b) => JSON.parse((await queueAct.handler({ httpMethod: "POST", headers: { authorization: "Bearer " + tok }, body: JSON.stringify(b) })).body);
+  seed({ cap: 1 }); person(1); person(2);
+  res = await act("tok-" + A, { action: "send", id: "q1" });
+  ok(res.ok && res.via === "gmail" && G.sends.length === 1 && G.sends[0].auth === "Bearer at-rt-bea" && /^From: "Bea Broker" <b@havill\.test>/m.test(decodeRaw(G.sends[0].raw)),
+    "an admin clicking Send sends from the person's owner's Gmail");
+  eq(DB.crm_send_counts[0].sent, 1, "…and takes a slot of that Gmail's daily cap");
+  res = await act("tok-" + A, { action: "send", id: "q2" });
+  ok(res.capped && /limit of 1/.test(res.error) && G.sends.length === 1 && DB.bd_queue.find((q) => q.id === "q2").status === "pending", "when that Gmail is full, Send says so and the email waits");
+  seed(); person(1); G.tokenFail = true;
+  res = await act("tok-" + B, { action: "send", id: "q1" });
+  ok(!res.ok && DB.bd_queue[0].status === "failed" && DB.crm_send_counts[0].sent === 0, "a failed Gmail send hands its slot back");
+
+  /* ---------- a Prospecting card moved on the board ---------- */
+  const moveCard = async (tok, tid, to) => JSON.parse((await seqApi.handler({ httpMethod: "POST", headers: { authorization: "Bearer " + tok }, body: JSON.stringify({ action: "tenancy_stage", tenancy_id: tid, to: to }) })).body);
+  const TEN = "f0000000-0000-4000-8000-000000000001";
+  const seedBoard = () => { seed(); DB.prospect_companies[0].owner_id = B; DB.prospect_tenancies.push({ id: TEN, org_id: ORG, company_id: CO, outreach_status: "in_program" });
+    person(1); person(2, { q: { touch_type: "call", body: "Ring" } }); DB.prospect_enrollments.forEach((e) => { e.tenancy_id = TEN; }); };
+  seedBoard();
+  res = await moveCard("tok-" + B, TEN, "stopped");
+  ok(res.ok && res.moved === 2 && DB.prospect_enrollments.every((e) => e.status === "stopped"), "Stopped on the board stops the company's sequences");
+  ok(DB.bd_queue.every((q) => q.status === "skipped"), "…and skips every waiting touch");
+  seedBoard();
+  res = await moveCard("tok-" + B, TEN, "meeting");
+  ok(res.ok && DB.prospect_enrollments.every((e) => e.status === "meeting"), "Meeting on the board moves their sequences to meeting");
+  ok(DB.bd_queue.find((q) => q.id === "q1").status === "skipped" && DB.bd_queue.find((q) => q.id === "q2").status === "pending", "…waiting emails are skipped, calls stay");
+  out = await autosend._run(ORG, SETTINGS(), WED_10AM);
+  ok(G.sends.length === 0, "…and nothing more is emailed");
+  res = await moveCard("tok-" + B, TEN, "responded");
+  ok(DB.prospect_enrollments.every((e) => e.status === "meeting"), "a move back to Replied never moves a sequence backward");
+  seedBoard(); DB.prospect_companies[0].owner_id = A; DB.prospect_contacts.forEach((c) => { c.owner_id = A; });
+  res = await moveCard("tok-" + B, TEN, "stopped");
+  ok(res.ok === false && DB.prospect_enrollments.every((e) => e.status === "active"), "a broker who owns neither the company nor the people can't stop them");
+  res = await moveCard("tok-" + A, "f0000000-0000-4000-8000-000000000999", "stopped");
+  ok(res.ok === false, "an unknown space is refused");
+  // a send that completes never pulls a stopped card back into the sequence
+  seed(); person(1); DB.prospect_enrollments[0].tenancy_id = TEN;
+  DB.prospect_tenancies.push({ id: TEN, org_id: ORG, company_id: CO, outreach_status: "stopped" });
+  await outreach.advanceProspect(Object.assign({}, DB.bd_queue[0], { org_id: ORG }), {});
+  eq(DB.prospect_tenancies[0].outreach_status, "stopped", "the send path leaves a Stopped card where it is");
 
   /* ---------- Gmail sync keeps only a snippet on the firm-wide timeline ---------- */
   p = seedSync();

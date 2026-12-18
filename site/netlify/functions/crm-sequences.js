@@ -16,6 +16,12 @@
 //             email) but come back as warnings: their sequence emails wait on
 //             Today for a broker to send by hand (crm-autosend skips them).
 //   enrollment { id, to: "pause"|"resume"|"stop" }  owner or admin.
+//   tenancy_stage { tenancy_id, to: "responded"|"meeting"|"client"|"stopped" }
+//             a Prospecting card moved on the board: the company's people in a
+//             sequence follow it. stopped = stopped (waiting touches skipped);
+//             responded/meeting/client move forward only (never back) and their
+//             waiting sequence emails are skipped. Admin, the company's owner,
+//             or each person's owner.
 //
 // Answers 200 { ok:true, skipped } while the CRM's tables aren't installed.
 
@@ -219,6 +225,46 @@ async function enrollment(user, body) {
   return okJSON({ ok: true, enrollment: r.data[0] });
 }
 
+// Where an enrollment may be moved FROM for each board stage (forward only).
+const STAGE_FROM = {
+  stopped: ["active", "paused"],
+  responded: ["active", "paused"],
+  meeting: ["active", "paused", "responded"],
+  client: ["active", "paused", "responded", "meeting"]
+};
+async function tenancyStage(user, body) {
+  const tid = String(body.tenancy_id || "");
+  const to = String(body.to || "");
+  if (!sb.isUuid(tid) || !STAGE_FROM[to]) return okJSON({ ok: false, error: "Unknown request." });
+  const org = user.org_id;
+  const tr = await sb.rest("prospect_tenancies?org_id=eq." + org + "&id=eq." + tid + "&select=id,company_id,company:prospect_companies(owner_id)&limit=1");
+  if (!tr.ok) return okJSON({ ok: true, skipped: "Sequences aren't installed yet." });
+  const t = tr.data && tr.data[0];
+  if (!t) return okJSON({ ok: false, error: "That company's space wasn't found." });
+  const er = await sb.rest("prospect_enrollments?org_id=eq." + org + "&company_id=eq." + t.company_id + "&status=in.(" + STAGE_FROM[to].join(",") + ")" +
+    "&select=id,status,contact:prospect_contacts(owner_id)");
+  if (!er.ok) return okJSON({ ok: false, error: "Couldn't read their sequences (" + er.status + ")." });
+  const rows = er.data || [];
+  const coOwner = t.company && t.company.owner_id;
+  const mine = rows.filter((e) => isAdmin(user) || coOwner === user.id || (e.contact && e.contact.owner_id === user.id));
+  if (rows.length && !mine.length) return okJSON({ ok: false, error: "Only their owner or an admin can stop their sequence." });
+  let moved = 0;
+  for (const e of mine) {
+    const patch = to === "stopped" ? { status: "stopped", next_touch_date: null } : { status: to, next_touch_date: null };
+    // conditional on the status we read: a reply or meeting logged meanwhile is never undone
+    const u = await sb.rest("prospect_enrollments?org_id=eq." + org + "&id=eq." + e.id + "&status=eq." + encodeURIComponent(e.status), {
+      method: "PATCH", headers: JSON_REP, body: JSON.stringify(patch)
+    });
+    if (!(u.ok && Array.isArray(u.data) && u.data.length)) continue;
+    moved++;
+    // nothing waiting for them goes out: every touch when stopped, the emails otherwise
+    await sb.rest("bd_queue?org_id=eq." + org + "&enrollment_id=eq." + e.id + "&status=in.(pending,failed)" + (to === "stopped" ? "" : "&touch_type=eq.email"), {
+      method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ status: "skipped" })
+    });
+  }
+  return okJSON({ ok: true, moved: moved, left: rows.length - mine.length });
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod !== "POST") return { statusCode: 405, body: "Use POST." };
   let body; try { body = JSON.parse(event.body || "{}"); } catch (e) { return { statusCode: 400, body: "bad body" }; }
@@ -230,6 +276,7 @@ exports.handler = async (event) => {
   if (action === "pause") return pause(user, body);
   if (action === "enroll") return enroll(user, body);
   if (action === "enrollment") return enrollment(user, body);
+  if (action === "tenancy_stage") return tenancyStage(user, body);
   return okJSON({ ok: false, error: "Unknown action." });
 };
 exports._enrollCheck = enrollCheck;

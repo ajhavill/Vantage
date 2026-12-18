@@ -255,6 +255,8 @@ begin
     'queued', count(*) filter (where r.status in ('queued','sending')),
     'sent', count(*) filter (where r.status = 'sent'),
     'failed', count(*) filter (where r.status = 'failed'),
+    'delivered', count(*) filter (where exists (
+        select 1 from public.crm_email_events ev where ev.recipient_id = r.id and ev.kind = 'delivered')),
     'opens', count(*) filter (where r.opened_at is not null),
     'clicks', count(*) filter (where r.clicked_at is not null),
     'unsubscribes', count(*) filter (where r.unsubscribed_at is not null),
@@ -405,7 +407,7 @@ begin
   if r.id is null then return false; end if;
   insert into public.crm_email_events (org_id, campaign_id, recipient_id, kind, meta)
   values (r.org_id, r.campaign_id, r.id, p_kind, coalesce(p_meta, '{}'::jsonb));
-  if p_kind = 'delivered' then return true; end if;
+  if p_kind = 'delivered' then perform public.crm_campaign_stats(r.campaign_id); return true; end if;
   if p_kind = 'bounce' then
     update public.crm_campaign_recipients set bounced_at = coalesce(bounced_at, now()) where id = r.id;
     insert into public.crm_suppressions (org_id, email_key, reason, note)

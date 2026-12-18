@@ -96,9 +96,9 @@ async function advanceProspect(row, cache, extra) {
   try {
     await sb.rest("prospect_touches", { method: "POST", headers: JSON_MIN, body: JSON.stringify(touchRow(row, enr, extra)) });
     if (enr.tenancy_id && moved) {
-      // the contact date always updates; the stage never moves back from a reply, meeting or win
+      // the contact date always updates; the stage never moves back from a reply, meeting, win or a stop
       await sb.rest("prospect_tenancies?id=eq." + enr.tenancy_id, { method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ last_contact_date: bd.iso(today) }) });
-      await sb.rest("prospect_tenancies?id=eq." + enr.tenancy_id + "&outreach_status=not.in.(responded,meeting,client)", {
+      await sb.rest("prospect_tenancies?id=eq." + enr.tenancy_id + "&outreach_status=not.in.(responded,meeting,client,stopped)", {
         method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ outreach_status: adv.done ? "program_complete" : "in_program" })
       });
     }

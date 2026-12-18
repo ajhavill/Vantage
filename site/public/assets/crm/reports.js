@@ -176,7 +176,9 @@
     var s = document.createElement("style"); s.id = "crmReportsCss";
     s.textContent = ".rp-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft);margin:8px 0 12px}.rp-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}" +
       ".rp-sec{margin-bottom:26px}.rp-sec>h2{font-size:17px;margin:0 0 10px}.rp-note{font-size:12.5px;color:var(--ink-faint);margin:6px 0 10px}" +
-      ".rp-two{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:900px){.rp-two{grid-template-columns:1fr}}";
+      // minmax(0,1fr): a wide table can't stretch its column past the page; it scrolls inside its card
+      ".rp-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}@media(max-width:900px){.rp-two{grid-template-columns:minmax(0,1fr)}}" +
+      ".rp-two>*,.rp-sec .crm-card{min-width:0}.rp-sec .crm-card,.rp-two .crm-card{overflow-x:auto}.rp-sec .crm-tblwrap{max-width:100%}";
     document.head.appendChild(s);
   }
   function legend() { return '<div class="rp-legend">' + COLORS.map(function (c) { return '<span><i style="background:' + c[2] + '"></i>' + esc(c[1]) + "</span>"; }).join("") + "</div>"; }

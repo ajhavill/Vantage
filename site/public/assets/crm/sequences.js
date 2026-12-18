@@ -560,7 +560,7 @@
               if (res.skipped) { CRM.toast(res.skipped, "err"); return false; }
               sent = res; CRM.toast("Sent from " + mb.address);
               CRM.emit("email:sent", { contactId: c ? c.id : null, result: res });
-              CRM.emit("touch:added", { contact_id: c ? c.id : null, touch_type: "email" });
+              CRM.emit("touch:added", { contact_id: c ? c.id : null, company_id: c ? c.company_id : null, touch_type: "email" });
               close(); return false;
             });
           } }] });

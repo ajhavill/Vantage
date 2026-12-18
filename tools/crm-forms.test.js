@@ -30,7 +30,7 @@ const U = { A: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", B: "bbbbbbbb-bbbb-bbbb-bb
 let db, sent, idn, missingTables;
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 function reset() {
-  db = { prospect_companies: [], prospect_contacts: [], prospect_touches: [], crm_forms: [], crm_form_submissions: [], crm_tasks: [], crm_list_members: [],
+  db = { prospect_companies: [], prospect_contacts: [], prospect_touches: [], crm_forms: [], crm_form_submissions: [], crm_tasks: [], crm_list_members: [], crm_lists: [],
     crm_settings: [], crm_digest_log: [], profiles: [], bd_queue: [], crm_opportunities: [], cron_runs: [] };
   sent = []; idn = 0; missingTables = new Set();
 }
@@ -212,6 +212,7 @@ test("GET: drafts are hidden; published shows only public parts", async () => {
 });
 test("POST: new visitor becomes company + person, subscribed, touch logged", async () => {
   reset();
+  db.crm_lists.push({ id: "list-9", org_id: ORG, kind: "static", name: "Newsletter" });
   const f = seedForm({ add_to_list_id: "list-9" });
   const r = await post({ slug: f.slug, data: { full_name: "Ann Lee", work_email: "ann@acme.com", company: "Acme Corp" }, consent: true, token: tok(f, 8) });
   assert.strictEqual(r.statusCode, 200, r.body);
@@ -231,6 +232,17 @@ test("POST: new visitor becomes company + person, subscribed, touch logged", asy
   assert.deepStrictEqual(db.crm_list_members.map((m) => m.list_id), ["list-9"]);
   assert.strictEqual(db.crm_tasks.length, 0, "newsletter makes no task");
   assert.strictEqual(sent.length, 0);
+});
+test("POST: a smart list (or another firm's list) never gets members from a form", async () => {
+  reset();
+  db.crm_lists.push({ id: "smart-1", org_id: ORG, kind: "smart", name: "Big tenants" }, { id: "other-1", org_id: "99999999-0000-0000-0000-000000000009", kind: "static", name: "Theirs" });
+  const f = seedForm({ add_to_list_id: "smart-1" });
+  let r = await post({ slug: f.slug, data: { full_name: "Ann Lee", work_email: "ann@acme.com" }, consent: true, token: tok(f, 8) }, "203.0.113.49");
+  assert.strictEqual(r.statusCode, 200, r.body);
+  f.add_to_list_id = "other-1";
+  r = await post({ slug: f.slug, data: { full_name: "Bo Lee", work_email: "bo@acme.com" }, consent: true, token: tok(f, 8) }, "203.0.113.50");
+  assert.strictEqual(r.statusCode, 200, r.body);
+  assert.strictEqual(db.crm_list_members.length, 0);
 });
 test("POST: existing person keeps their data and their unsubscribe", async () => {
   reset();

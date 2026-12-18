@@ -93,7 +93,10 @@ begin
      and new.label is not distinct from old.label
      and new.subject is not distinct from old.subject
      and new.body is not distinct from old.body
-     and new.attachment_path is not distinct from old.attachment_path then
+     and new.attachment_path is not distinct from old.attachment_path
+     -- the attached collateral is part of the approved fingerprint (_bd.stepsHash);
+     -- read through jsonb so this still works where bd-assets.sql isn't installed
+     and (to_jsonb(new) -> 'asset_id') is not distinct from (to_jsonb(old) -> 'asset_id') then
     return null;
   end if;
   if tg_op in ('UPDATE','DELETE') then

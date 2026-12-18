@@ -114,8 +114,9 @@
   function loadLists() {
     var la = CRM.listsAvailable;
     if (!la) return Promise.resolve(null);
-    var p = typeof la === "function" ? Promise.resolve(la()) : CRM.q(CRM.sb.from("crm_lists").select("id,name").order("name"));
-    return p.then(function (r) { return Array.isArray(r) ? r : null; }, function () { return null; });
+    // a form can only add people to a static list (smart lists are filters, not members)
+    var p = typeof la === "function" ? Promise.resolve(la()) : CRM.q(CRM.sb.from("crm_lists").select("id,name,kind").eq("kind", "static").order("name"));
+    return p.then(function (r) { return Array.isArray(r) ? r.filter(function (l) { return !l.kind || l.kind === "static"; }) : null; }, function () { return null; });
   }
   function loadCustomMaps() {
     return CRM.q(CRM.sb.from("crm_custom_fields").select("key,label").eq("entity", "contact").order("sort_order"))
