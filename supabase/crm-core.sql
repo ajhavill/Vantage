@@ -424,3 +424,17 @@ returns text language sql stable as $$ select 'crm-core-1'::text $$;
 grant execute on function public.crm_installed() to authenticated;
 grant execute on function public.crm_team() to authenticated;
 grant execute on function public.crm_set_role(uuid, text, boolean) to authenticated;
+
+-- ---------------------------------------------------------------- pipelines + tasks: plain unique indexes (added by the pipelines build)
+-- The dedup indexes above are PARTIAL ("where ... is not null"). Postgres cannot use a
+-- partial index for "insert ... on conflict (cols) do nothing" unless the statement
+-- repeats the WHERE clause, and the Supabase REST API (Prefer: resolution=ignore-duplicates
+-- with on_conflict=...) never does, so those inserts would fail. These plain indexes cover
+-- the same columns. NULLs never collide in a unique index, so rows without a tenancy or
+-- dedup key are still unlimited, exactly as before.
+create unique index if not exists crm_opportunities_tenancy_uidx
+  on public.crm_opportunities(org_id, pipeline, tenancy_id);
+create unique index if not exists crm_tasks_dedup_key_uidx
+  on public.crm_tasks(org_id, dedup_key);
+create unique index if not exists prospect_touches_dedup_key_uidx
+  on public.prospect_touches(org_id, dedup_key);
