@@ -131,7 +131,8 @@ exports.handler = async (event) => {
   const secret = M.linkSecret();
   let allowed = false;
   const sig = h["x-crm-internal"] || h["X-Crm-Internal"];
-  if (secret && sig && sig === M.internalSig(secret, id)) allowed = true;
+  // constant-time compare (length-checked) so the signature can't be guessed byte by byte
+  if (secret && sig && M.safeEqual(sig, M.internalSig(secret, id))) allowed = true;
   if (!allowed) {
     const a = h.authorization || h.Authorization || "";
     const m = /^Bearer\s+(.+)$/i.exec(a);

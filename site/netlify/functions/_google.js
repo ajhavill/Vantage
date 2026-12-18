@@ -6,7 +6,9 @@
 //                         string); the token is stored only in
 //                         crm_mailbox_secrets, which no signed-in user can read.
 //   signState / readState the OAuth "state": who started the connection, signed
-//                         with HMAC (CRM_TOKEN_KEY), good for 10 minutes.
+//                         with HMAC (CRM_TOKEN_KEY), good for 10 minutes, bound to
+//                         the starting browser by a nonce cookie (nonceCookie /
+//                         nonceMatches).
 //   authUrl / exchangeCode / refreshAccess   the OAuth web flow (offline access).
 //   accessFor(mailbox)    a fresh access token for a connected mailbox.
 //   buildMime / gmailSend plain-text email from the broker's own address.
@@ -71,13 +73,17 @@ function decrypt(enc) {
 function b64url(buf) { return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
 function fromB64url(s) { return Buffer.from(String(s || "").replace(/-/g, "+").replace(/_/g, "/"), "base64"); }
 
-// state = base64url(payload) + "." + base64url(HMAC). payload {u: user id, o: org id, e: expiry ms, n: nonce}
-function signState(userId, orgId, now) {
-  const payload = b64url(JSON.stringify({ u: userId, o: orgId, e: (now || Date.now()) + STATE_TTL_MS, n: crypto.randomBytes(9).toString("hex") }));
+// state = base64url(payload) + "." + base64url(HMAC). payload {u: user id, o: org id, e: expiry ms,
+// n: random, h: sha256 of the browser nonce}. The nonce itself lives only in a short-lived
+// HttpOnly cookie on the browser that started the connection (see nonceCookie), so a state
+// link someone else started can't be finished in another person's browser.
+function nonceHash(nonce) { return nonce ? b64url(crypto.createHash("sha256").update("nonce:" + String(nonce)).digest()) : ""; }
+function signState(userId, orgId, now, nonce) {
+  const payload = b64url(JSON.stringify({ u: userId, o: orgId, e: (now || Date.now()) + STATE_TTL_MS, n: crypto.randomBytes(9).toString("hex"), h: nonceHash(nonce) }));
   const mac = b64url(crypto.createHmac("sha256", keyBytes("state")).update(payload).digest());
   return payload + "." + mac;
 }
-// { userId, orgId } or null (tampered, expired, malformed)
+// { userId, orgId, nonceHash } or null (tampered, expired, malformed)
 function readState(state, now) {
   try {
     const parts = String(state || "").split(".");
@@ -87,8 +93,31 @@ function readState(state, now) {
     if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
     const p = JSON.parse(fromB64url(parts[0]).toString("utf8"));
     if (!p || !p.u || !p.o || !(Number(p.e) > (now || Date.now()))) return null;
-    return { userId: String(p.u), orgId: String(p.o) };
+    return { userId: String(p.u), orgId: String(p.o), nonceHash: String(p.h || "") };
   } catch (e) { return null; }
+}
+
+/* ------------------------------------------------------------ browser nonce cookie */
+const NONCE_COOKIE = "crm_gstate";
+function newNonce() { return crypto.randomBytes(24).toString("hex"); }
+// 10 minutes, HttpOnly, Secure, SameSite=Lax (sent on Google's top-level redirect back),
+// only to our functions.
+function nonceCookie(nonce) {
+  return NONCE_COOKIE + "=" + nonce + "; Max-Age=" + Math.floor(STATE_TTL_MS / 1000) + "; Path=/.netlify/functions/; HttpOnly; Secure; SameSite=Lax";
+}
+function clearNonceCookie() { return NONCE_COOKIE + "=; Max-Age=0; Path=/.netlify/functions/; HttpOnly; Secure; SameSite=Lax"; }
+function cookieNonce(event) {
+  const h = (event && event.headers) || {};
+  const raw = h.cookie || h.Cookie || "";
+  const m = new RegExp("(?:^|;\\s*)" + NONCE_COOKIE + "=([0-9a-f]{16,128})(?:;|$)").exec(String(raw));
+  return m ? m[1] : null;
+}
+// Does the browser's cookie match the nonce the state was signed with? Constant-time.
+function nonceMatches(st, event) {
+  const n = cookieNonce(event);
+  if (!st || !st.nonceHash || !n) return false;
+  const a = Buffer.from(nonceHash(n)), b = Buffer.from(st.nonceHash);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 /* ------------------------------------------------------------ http */
@@ -252,6 +281,7 @@ function htmlToText(html) {
 
 module.exports = { SCOPES: SCOPES, STATE_TTL_MS: STATE_TTL_MS, configured: configured, missing: missing, redirectUri: redirectUri,
   encrypt: encrypt, decrypt: decrypt, signState: signState, readState: readState,
+  newNonce: newNonce, nonceCookie: nonceCookie, clearNonceCookie: clearNonceCookie, cookieNonce: cookieNonce, nonceMatches: nonceMatches, NONCE_COOKIE: NONCE_COOKIE,
   authUrl: authUrl, exchangeCode: exchangeCode, refreshAccess: refreshAccess, revoke: revoke, accessFor: accessFor, markMailbox: markMailbox,
   headerSafe: headerSafe, validAddress: validAddress, buildMime: buildMime, gmailSend: gmailSend, gmail: gmail, calendar: calendar,
   parseMessage: parseMessage, htmlToText: htmlToText, b64url: b64url, fromB64url: fromB64url, call: call };

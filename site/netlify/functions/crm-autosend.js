@@ -13,7 +13,11 @@
 //   * it's a weekday between 8am and 6pm in the firm's time zone;
 //   * that Gmail has sent fewer than the firm's daily cap today (default 50):
 //     the rest wait for the next run or business day;
-//   * the email has no unfinished [placeholder] (those wait for a person).
+//   * the email has no unfinished [placeholder] (those wait for a person);
+//   * the person hasn't opted out: marketing_status unsubscribed, complained or
+//     bounced, or the address on the firm's suppression list, all wait on Today
+//     (counts.opted_out). A broker may still send to someone who only
+//     unsubscribed by clicking Send; complained or bounced addresses never get mail.
 // Calls, letters and LinkedIn steps are never automatic: they stay on Today.
 // Plain text from the broker's own address, no tracking.
 //
@@ -67,7 +71,7 @@ async function run(org, settings, now) {
     "&due_date=lte." + clock.today + "&select=" + encodeURIComponent(sel) + "&order=due_date.asc,created_at.asc&limit=300");
   if (!qr.ok) return { ok: false, error: "Couldn't read the waiting emails (" + qr.status + ")." };
 
-  const counts = { due: 0, sent: 0, failed: 0, not_approved: 0, no_mailbox: 0, capped: 0, placeholder: 0, not_active: 0, do_not_contact: 0, bounced: 0, busy: 0, signin: 0 };
+  const counts = { due: 0, sent: 0, failed: 0, not_approved: 0, no_mailbox: 0, capped: 0, placeholder: 0, not_active: 0, do_not_contact: 0, bounced: 0, opted_out: 0, busy: 0, signin: 0 };
   const cache = {}, tokenCache = {}, full = {}, broken = {};
   for (const row of (qr.data || [])) {
     const e = row.enrollment || {};
@@ -76,6 +80,7 @@ async function run(org, settings, now) {
     if (e.status !== "active") { counts.not_active++; continue; }
     if (e.company && e.company.status === "do_not_contact") { counts.do_not_contact++; continue; }
     if (e.contact && e.contact.email_status === "bounced") { counts.bounced++; continue; }
+    if (e.contact && ["unsubscribed", "complained", "bounced"].indexOf(e.contact.marketing_status) >= 0) { counts.opted_out++; continue; }
     if (bd.isPlaceholderEmail(row)) { counts.placeholder++; continue; }
     const box = boxes[e.contact && e.contact.owner_id];
     if (!box) { counts.no_mailbox++; continue; }
@@ -100,6 +105,7 @@ async function run(org, settings, now) {
     if (res.capped) { counts.capped++; continue; }
     if (res.busy) { counts.busy++; continue; }
     if (res.blocked) { counts.not_active++; continue; }
+    if (res.optedOut || res.refused) { counts.opted_out++; continue; }   // suppressed address: stays pending
     if (res.sendFailed) {
       counts.failed++;
       if (took) await rpc("crm_return_send", { p_mailbox: box.id, p_day: clock.today });

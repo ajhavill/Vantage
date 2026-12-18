@@ -198,6 +198,49 @@ async function logGmailEmail(mailbox, msg, sent, dealId) {
   return r.ok && Array.isArray(r.data) && r.data[0] ? r.data[0].id : null;
 }
 
+/* ------------------------------------------------------------ consent */
+// Opting out of marketing never blocks a personal email a broker chooses to send,
+// but nothing goes out AUTOMATICALLY to someone who opted out, and nobody emails
+// an address that complained (marked us as spam) or hard-bounced.
+//
+// consentCheck(orgId, email, contact, auto) ->
+//   null                      fine to send
+//   { refuse: true, error }   never send (complained, bounced, suppressed as such)
+//   { wait: true, error }     automatic only: leave it on Today for a person to send
+// `contact` may carry marketing_status / email_status (null = look it up by email).
+const REFUSE_COMPLAINED = "This person marked our email as spam, so no more email goes to them. Nothing was sent.";
+const REFUSE_BOUNCED = "This address bounced, so email to it can't be delivered. Nothing was sent.";
+const REFUSE_SUPPRESSED = "This address is on the firm's do-not-email list. Nothing was sent.";
+const WAIT_OPTED_OUT = "Unsubscribed from marketing: this sequence email waits for you to send it by hand.";
+function consentFrom(contact, suppression, auto) {
+  const ms = contact && contact.marketing_status;
+  const es = contact && contact.email_status;
+  const why = suppression && suppression.reason;
+  if (ms === "complained" || why === "complained") return { refuse: true, error: REFUSE_COMPLAINED };
+  if (ms === "bounced" || es === "bounced" || why === "bounced") return { refuse: true, error: REFUSE_BOUNCED };
+  if (why === "manual") return { refuse: true, error: REFUSE_SUPPRESSED };
+  if (auto && (ms === "unsubscribed" || why === "unsubscribed")) return { wait: true, error: WAIT_OPTED_OUT };
+  return null;
+}
+async function consentCheck(orgId, email, contact, auto) {
+  const key = String(email || "").trim().toLowerCase();
+  let c = contact || null;
+  if (!c && key) {
+    const cr = await sb.rest("prospect_contacts?org_id=eq." + orgId + "&email_key=eq." + encodeURIComponent(key) + "&select=marketing_status,email_status");
+    // any record for this address that complained/bounced counts
+    const rows = cr.ok && Array.isArray(cr.data) ? cr.data : [];
+    const rank = (r) => (r.marketing_status === "complained" ? 3 : (r.marketing_status === "bounced" || r.email_status === "bounced") ? 2 : r.marketing_status === "unsubscribed" ? 1 : 0);
+    c = rows.sort((a, b) => rank(b) - rank(a))[0] || null;
+  }
+  let sup = null;
+  if (key) {
+    // the suppression list arrives with crm-marketing.sql; until then there is none
+    const sr = await sb.rest("crm_suppressions?org_id=eq." + orgId + "&email_key=eq." + encodeURIComponent(key) + "&select=reason&limit=1");
+    sup = sr.ok && Array.isArray(sr.data) && sr.data[0] ? sr.data[0] : null;
+  }
+  return consentFrom(c, sup, auto);
+}
+
 // Send one email queue row and move the person on. opts:
 //   orgId       the caller's org (rows of another org are never touched)
 //   mailbox     a connected Gmail to send from (else Resend)
@@ -207,7 +250,9 @@ async function logGmailEmail(mailbox, msg, sent, dealId) {
 //   onClaim     async hook after the claim and before the send (autosend takes
 //               a slot from the daily cap here); returning false releases the
 //               row untouched and nothing is sent
-// Returns { ok, row, advanced, programDone } or { error, placeholder?, busy?, blocked? }.
+//   auto        an automatic send: someone who unsubscribed from marketing is
+//               left waiting on Today (optedOut) instead of emailed
+// Returns { ok, row, advanced, programDone } or { error, placeholder?, busy?, blocked?, refused?, optedOut? }.
 async function sendQueueRow(row, opts) {
   opts = opts || {};
   const orgId = opts.orgId;
@@ -227,6 +272,15 @@ async function sendQueueRow(row, opts) {
     const blocked = !st || ["responded", "meeting", "client", "stopped", "paused"].indexOf(st) >= 0 || (st === "complete" && row.source === "cadence");
     if (blocked) return { blocked: true, error: er.ok ? "This person is no longer in outreach (" + (st || "not found") + ") — nothing was sent." : "Couldn't check this person's outreach status — nothing was sent." };
   }
+  // consent: complained / bounced / suppressed never; opted out of marketing only by hand
+  let contact = null;
+  if (row.prospect_contact_id) {
+    const cr = await sb.rest("prospect_contacts?org_id=eq." + orgId + "&id=eq." + encodeURIComponent(row.prospect_contact_id) + "&select=marketing_status,email_status&limit=1");
+    contact = cr.ok && Array.isArray(cr.data) && cr.data[0] ? cr.data[0] : null;
+  }
+  const consent = await consentCheck(orgId, row.email, contact, !!opts.auto);
+  if (consent && consent.refuse) return { refused: true, error: consent.error };
+  if (consent && consent.wait) return { optedOut: true, error: consent.error };
   // claim the row as sent BEFORE sending: only one request can, so a double
   // click, a second tab or an overlapping autosend never sends it twice
   const claimed = await claimQueue(row.id, orgId, { status: "sent", sent_at: new Date().toISOString(), error: null }, opts.claimFrom);
@@ -281,4 +335,5 @@ async function orgSettings(orgId) {
 module.exports = { orgSettings: orgSettings, programRows: programRows, patchQueue: patchQueue, claimQueue: claimQueue, releaseQueue: releaseQueue, loadSteps: loadSteps, donePosition: donePosition,
   advanceProspect: advanceProspect, advanceRow: advanceRow, resendProblem: resendProblem, sendResend: sendResend,
   mailboxFor: mailboxFor, tokenFor: tokenFor, sendGmail: sendGmail, logGmailEmail: logGmailEmail, sendQueueRow: sendQueueRow,
+  consentCheck: consentCheck, consentFrom: consentFrom,
   PLACEHOLDER: PLACEHOLDER, BUSY: BUSY };

@@ -68,6 +68,7 @@ global.fetch = async (url, o) => {
   }
   if (p.startsWith("/rest/v1/rpc/crm_campaign_stats")) return J({});
   if (p.startsWith("/rest/v1/rpc/crm_track")) return J(true);
+  if (p.startsWith("/rest/v1/rpc/crm_unsubscribe") && db.unsubFail) return J({ message: "could not serialize access", code: "40001" }, 500);
   if (p.startsWith("/rest/v1/rpc/crm_unsubscribe")) { const a = JSON.parse(o.body); return J(a.p_token === "good-token-123456789" ? "Havill & Co." : null); }
   if (p.startsWith("/rest/v1/rpc/crm_mail_event")) return J(true);
   return J([]);
@@ -272,6 +273,14 @@ const M = require(FN + "_email-render.js");
   ok(bg.statusCode === 401, "the background sender refuses an unsigned call");
   const bg2 = await sender.handler({ headers: { "x-crm-internal": "forged" }, body: JSON.stringify({ campaign_id: CID }) });
   ok(bg2.statusCode === 401, "the background sender refuses a forged signature");
+  const Mr = require(FN + "_email-render.js");
+  const realSig = Mr.internalSig(Mr.linkSecret(), CID);
+  const flipped = (realSig[0] === "A" ? "B" : "A") + realSig.slice(1);
+  const bg3 = await sender.handler({ headers: { "x-crm-internal": flipped }, body: JSON.stringify({ campaign_id: CID }) });
+  ok(bg3.statusCode === 401, "a same-length wrong signature is refused (constant-time compare)");
+  const bg4 = await sender.handler({ headers: { "x-crm-internal": realSig }, body: JSON.stringify({ campaign_id: CID }) });
+  ok(bg4.statusCode === 200, "the right signature is accepted");
+  ok(Mr.safeEqual("abc", "abc") && !Mr.safeEqual("abc", "abd") && !Mr.safeEqual("abc", "abcd") && !Mr.safeEqual("", ""), "safeEqual: equal only for equal, non-empty values");
 
   // ---------------------------------------------------------------- unsubscribe
   reset();
@@ -291,6 +300,20 @@ const M = require(FN + "_email-render.js");
   u = await un.handler({ httpMethod: "POST", queryStringParameters: { t: "good-token-123456789" }, body: "List-Unsubscribe=One-Click" });
   ok(u.statusCode === 200, "answers quietly when tables are missing");
   db.tablesMissing = false;
+  // the database call fails: the page is told to try again; one-click still gets 200; the log has no token
+  const errLog = [], origErr = console.error;
+  console.error = (...a) => { errLog.push(a.map(String).join(" ")); };
+  db.unsubFail = true;
+  u = await un.handler({ httpMethod: "POST", queryStringParameters: {}, body: JSON.stringify({ t: "good-token-123456789" }) });
+  const uj = JSON.parse(u.body);
+  ok(uj.ok === false && uj.retry === true && /didn.t go through/.test(uj.error), "a failed page unsubscribe says to try again");
+  u = await un.handler({ httpMethod: "POST", queryStringParameters: { t: "good-token-123456789" }, body: "List-Unsubscribe=One-Click" });
+  ok(u.statusCode === 200 && JSON.parse(u.body).ok === true, "a failed one-click unsubscribe still answers 200");
+  console.error = origErr;
+  ok(errLog.length === 2 && errLog.every((l) => /unsubscribe failed/.test(l) && l.indexOf("good-token") < 0), "the failure is logged without the token");
+  db.unsubFail = false;
+  const unsubPage = require("fs").readFileSync(path.join(__dirname, "..", "site", "public", "unsubscribe.html"), "utf8");
+  ok(/j\.retry/.test(unsubPage) && /Try again/.test(unsubPage), "the unsubscribe page offers Try again on a retry answer");
 
   // ---------------------------------------------------------------- webhook
   const wh = require(FN + "crm-resend-webhook.js");

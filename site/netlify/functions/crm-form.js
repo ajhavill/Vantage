@@ -1,14 +1,19 @@
 // Vantage CRM — crm-form (public Netlify Function behind f.html and embed.js).
 //
 //   GET  ?s=<slug>   a PUBLISHED form's public definition: labels, field types, consent
-//                    wording, landing-page copy, and the brand colours + logo. Nothing
+//                    wording, landing-page copy, and the brand colours + logo, plus
+//                    form.token: a signed note of when this page loaded (HMAC). Nothing
 //                    internal (owner, list, field mapping, counts) leaves the server.
-//   POST {slug, data:{<field key>: value}, consent, started_at, hp}
+//   POST {slug, token, data:{<field key>: value}, consent, hp}
 //                    a visitor's submission. Spam checks first (size, honeypot, time on
-//                    page, per-IP rate limit), then: find or create the company and the
-//                    person, record marketing consent, log a 'form' touch, add to the
-//                    form's list, and for inquiry forms put a follow-up task on the
-//                    owner's Today list. Returns {ok, message} or {ok, redirect}.
+//                    page from the signed token: 2 seconds to 24 hours, per-IP rate
+//                    limit, at most 60 per form per hour), then: find or create the
+//                    company and the person, log a 'form' touch, add to the form's list,
+//                    and for inquiry forms put a follow-up task on the owner's Today
+//                    list. Returns {ok, message} or {ok, redirect}.
+//                    A NEW person gets the form's marketing consent; an EXISTING person
+//                    (matched by email) is never changed by a form: no blanks filled, no
+//                    consent flipped. Their answers stay on the submission and the touch.
 //
 // Any website may embed a form, so CORS is open; the responses carry no internal data.
 // Supabase REST with the service key (the visitor has no login). Nothing here runs
@@ -23,6 +28,7 @@ const MIN_SECONDS = 2;                 // faster than this is a bot
 const MAX_AGE_MS = 24 * 3600 * 1000;   // a page left open a day must be reloaded
 const RATE_WINDOW_MIN = 10;
 const RATE_MAX = 5;                    // submissions per IP per window, across all forms
+const FORM_HOURLY_MAX = 60;            // submissions per form per hour, from anywhere
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -96,14 +102,39 @@ function publicForm(form, brand) {
   };
 }
 
+// ---------------------------------------------------------------- load token
+// The page-load time, stamped by the server: base64url({f: form id, t: ms}) + "." + HMAC.
+// The browser can't backdate it, so the 2-second / 24-hour window is real.
+function formSecret() { return process.env.CRM_FORM_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || "vantage-forms"; }
+function b64url(buf) { return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+function tokenMac(payload) { return crypto.createHmac("sha256", formSecret()).update("form-token:" + payload).digest(); }
+function formToken(formId, nowMs) {
+  const payload = b64url(JSON.stringify({ f: String(formId || ""), t: nowMs || Date.now() }));
+  return payload + "." + b64url(tokenMac(payload));
+}
+// the issue time (ms) of a token made for this form, or null
+function readFormToken(token, formId) {
+  try {
+    const parts = String(token || "").split(".");
+    if (parts.length !== 2 || parts[0].length > 400) return null;
+    const want = tokenMac(parts[0]);
+    const got = Buffer.from(parts[1].replace(/-/g, "+").replace(/_/g, "/"), "base64");
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+    const p = JSON.parse(Buffer.from(parts[0].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
+    if (!p || String(p.f) !== String(formId || "") || !(Number(p.t) > 0)) return null;
+    return Number(p.t);
+  } catch (e) { return null; }
+}
+
 // Spam and shape checks. Returns {ok:true, data, mapped, consent} | {ok:false, status, error, silent}
 // `silent` means: tell the visitor it worked, save nothing (a bot filled the trap).
 function validateSubmission(form, body, nowMs) {
   nowMs = nowMs || Date.now();
   if (!body || typeof body !== "object") return { ok: false, status: 400, error: "Something went wrong sending the form. Please try again." };
   if (body.hp != null && String(body.hp).trim() !== "") return { ok: false, silent: true };
-  const started = Number(body.started_at);
-  if (!isFinite(started) || started <= 0) return { ok: false, status: 400, error: "Please reload the page and try again." };
+  // the time on page comes from the server's signed token, never the browser's clock
+  const started = readFormToken(body.token, form.id);
+  if (started == null) return { ok: false, status: 400, error: "Please reload the page and try again." };
   if (nowMs - started < MIN_SECONDS * 1000) return { ok: false, status: 400, error: "That was quick! Please wait a moment and send it again." };
   if (nowMs - started > MAX_AGE_MS) return { ok: false, status: 400, error: "This page has been open a while. Please reload it and try again." };
   const input = body.data && typeof body.data === "object" && !Array.isArray(body.data) ? body.data : {};
@@ -172,10 +203,16 @@ function fillBlanks(existing, mapped) {
 }
 
 // Marketing consent for a newsletter or landing-page form with the box ticked.
-// Returns {patch, note}. Someone who unsubscribed (or bounced or complained) stays that way.
-function consentPatch(kind, consent, person, slug, nowIso) {
+// Returns {patch, note}. Only a person the form itself just created gets the consent
+// (`created`); an existing record is never flipped by a public form, a teammate
+// confirms it. Someone who unsubscribed (or bounced or complained) stays that way.
+function consentPatch(kind, consent, person, slug, nowIso, created) {
   if (!consent || (kind !== "newsletter" && kind !== "landing")) return { patch: {}, note: null };
   const st = (person && person.marketing_status) || "none";
+  if (created === false) {
+    if (st === "subscribed") return { patch: {}, note: null };
+    return { patch: {}, note: "Ticked the email opt-in. They were already in the CRM, so their marketing status wasn't changed: confirm with them before adding them to marketing email." };
+  }
   if (st === "unsubscribed" || st === "complained" || st === "bounced") {
     return { patch: {}, note: "Ticked the email opt-in, but they had " + (st === "unsubscribed" ? "unsubscribed" : st === "bounced" ? "a bounced address" : "marked our email as spam") + " before, so they stay off marketing email." };
   }
@@ -230,10 +267,8 @@ async function findOrCreateCompany(orgId, ownerId, plan) {
     co = first(await sb.rest("prospect_companies?org_id=eq." + enc(orgId) + "&domain=ilike." + enc(plan.domain) + "&select=id,name,domain&limit=1"));
   }
   if (!co) co = first(await sb.rest("prospect_companies?org_id=eq." + enc(orgId) + "&name_key=eq." + enc(plan.key) + "&select=id,name,domain&limit=1"));
-  if (co) {
-    if (plan.domain && !co.domain) await sb.rest("prospect_companies?id=eq." + co.id, { method: "PATCH", headers: JSON_REP, body: JSON.stringify({ domain: plan.domain }) });
-    return { company: co, created: false };
-  }
+  // an existing company is never changed by a public form
+  if (co) return { company: co, created: false };
   const row = { org_id: orgId, name: plan.name, owner_id: ownerId, created_by: ownerId, domain: plan.domain || null, source_file: "web form", role: plan.mode === "individual" ? "other" : "tenant" };
   const ins = await sb.rest("prospect_companies?on_conflict=org_id,name_key", {
     method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify(row)
@@ -269,13 +304,8 @@ async function findOrCreatePerson(orgId, ownerId, companyId, mapped) {
     }
     if (!p) throw new Error("person: " + (ins.text || ins.status));
   }
-  if (!created) {
-    const patch = fillBlanks(p, mapped);
-    if (Object.keys(patch).length) {
-      const up = first(await sb.rest("prospect_contacts?id=eq." + p.id, { method: "PATCH", headers: JSON_REP, body: JSON.stringify(patch) }));
-      if (up) p = up;
-    }
-  }
+  // An existing person is never changed by a public form (anyone can type their
+  // email): their answers stay on the submission and the timeline touch only.
   return { person: p, created };
 }
 
@@ -312,10 +342,10 @@ async function processSubmission(form, v, ctx) {
 
   const plan = companyPlan(m);
   const { company } = await findOrCreateCompany(orgId, ownerId, plan);
-  const { person } = await findOrCreatePerson(orgId, ownerId, company.id, m);
+  const { person, created } = await findOrCreatePerson(orgId, ownerId, company.id, m);
 
-  // consent (newsletter and landing forms only)
-  const c = consentPatch(form.kind, v.consent, person, form.slug, nowIso);
+  // consent (newsletter and landing forms only; a new person only)
+  const c = consentPatch(form.kind, v.consent, person, form.slug, nowIso, created);
   if (Object.keys(c.patch).length) {
     await sb.rest("prospect_contacts?id=eq." + person.id, { method: "PATCH", headers: JSON_REP, body: JSON.stringify(c.patch) });
   }
@@ -385,7 +415,9 @@ exports.handler = async (event) => {
     const lf = await loadForm(slug);
     if (!lf.form) return json(404, { ok: false, error: "This form isn't available." });
     const st = await loadBrand(lf.form.org_id);
-    return json(200, { ok: true, form: publicForm(lf.form, st.brand) }, { "Cache-Control": "public, max-age=60" });
+    const pf = publicForm(lf.form, st.brand);
+    pf.token = formToken(lf.form.id, Date.now());   // per page load, so never cached
+    return json(200, { ok: true, form: pf });
   }
   if (method !== "POST") return json(405, { ok: false, error: "Use POST." });
 
@@ -414,6 +446,10 @@ exports.handler = async (event) => {
   const since = new Date(Date.now() - RATE_WINDOW_MIN * 60000).toISOString();
   const rc = await sb.rest("crm_form_submissions?ip_hash=eq." + ipHash + "&created_at=gte." + enc(since) + "&select=id&limit=" + (RATE_MAX + 1));
   if (rc.ok && Array.isArray(rc.data) && rc.data.length >= RATE_MAX) return json(429, { ok: false, error: "Too many submissions from your connection. Please try again in a few minutes." });
+  // and per form, from anywhere: a flood is turned away without saving
+  const hourAgo = new Date(Date.now() - 3600000).toISOString();
+  const fc = await sb.rest("crm_form_submissions?form_id=eq." + enc(form.id) + "&created_at=gte." + enc(hourAgo) + "&select=id&limit=" + FORM_HOURLY_MAX);
+  if (fc.ok && Array.isArray(fc.data) && fc.data.length >= FORM_HOURLY_MAX) return json(429, { ok: false, error: "This form is very busy right now. Please try again later." });
 
   const st = await loadBrand(form.org_id);
   try {
@@ -426,4 +462,4 @@ exports.handler = async (event) => {
   return okReply();
 };
 
-exports._test = { validateSubmission, companyPlan, fillBlanks, consentPatch, publicForm, isFreeMail, emailDomain, companyFromDomain, nameKey, isEmail, processSubmission, localDate, hashIp, MAX_BODY };
+exports._test = { formToken, readFormToken, FORM_HOURLY_MAX, validateSubmission, companyPlan, fillBlanks, consentPatch, publicForm, isFreeMail, emailDomain, companyFromDomain, nameKey, isEmail, processSubmission, localDate, hashIp, MAX_BODY };

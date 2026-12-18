@@ -2,16 +2,19 @@
 // Broker-only (any active teammate; each action checks who may do it).
 //
 // POST { action, ... }
-//   approve   { program }  admin or the sequence's creator. Fingerprints the
+//   approve   { program }  admin or the sequence's creator (never an assistant). Fingerprints the
 //             steps (_bd.stepsHash); from then on its emails go out on their
 //             own (crm-autosend). Any later step change sends it back to draft.
-//   pause     { program }  admin or creator: nothing goes out on its own until
+//   pause     { program }  admin or creator (never an assistant): nothing goes out on its own until
 //             approved again (drafts still land on Today).
 //   enroll    { program, contactIds:[...], perDay? }  only a person's owner or
 //             an admin may enroll them. Skips (and says why): someone already
 //             in a sequence, a do-not-contact company, a bounced address,
-//             someone the sequence has no way to reach. Marketing unsubscribes
-//             do NOT block: a sequence is personal email.
+//             someone who marked our email as spam, an address on the firm's
+//             do-not-email list, someone the sequence has no way to reach.
+//             Marketing unsubscribes do NOT block (a sequence is personal
+//             email) but come back as warnings: their sequence emails wait on
+//             Today for a broker to send by hand (crm-autosend skips them).
 //   enrollment { id, to: "pause"|"resume"|"stop" }  owner or admin.
 //
 // Answers 200 { ok:true, skipped } while the CRM's tables aren't installed.
@@ -25,6 +28,7 @@ const JSON_MIN = { "Content-Type": "application/json", Prefer: "return=minimal" 
 const JSON_REP = { "Content-Type": "application/json", Prefer: "return=representation" };
 const PROGRAM_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,60}$/;
 const isAdmin = (u) => u.role === "org_admin" || u.role === "platform_admin";
+const ASSISTANT_NO = "Only a broker or admin can approve or pause a sequence.";
 
 function bearer(event, body) {
   const h = (event.headers && (event.headers.authorization || event.headers.Authorization)) || "";
@@ -38,6 +42,7 @@ async function sequence(org, program) {
 }
 
 async function approve(user, body) {
+  if (user.role === "assistant") return okJSON({ ok: false, error: ASSISTANT_NO });
   const program = String(body.program || "");
   if (!PROGRAM_RE.test(program)) return okJSON({ ok: false, error: "Unknown sequence." });
   const s = await sequence(user.org_id, program);
@@ -60,6 +65,7 @@ async function approve(user, body) {
 }
 
 async function pause(user, body) {
+  if (user.role === "assistant") return okJSON({ ok: false, error: ASSISTANT_NO });
   const program = String(body.program || "");
   if (!PROGRAM_RE.test(program)) return okJSON({ ok: false, error: "Unknown sequence." });
   const s = await sequence(user.org_id, program);
@@ -70,12 +76,16 @@ async function pause(user, body) {
   return okJSON(r.ok ? { ok: true, sequence: r.data && r.data[0] } : { ok: false, error: "Couldn't pause it (" + r.status + ")." });
 }
 
-// Who may be enrolled, and why not. Pure, for tests.
-function enrollCheck(user, c, existing, steps) {
+// Who may be enrolled, and why not. Pure, for tests. `suppression` is the
+// firm's crm_suppressions row for their address, if any.
+function enrollCheck(user, c, existing, steps, suppression) {
   if (!c) return "not found";
   if (!(isAdmin(user) || c.owner_id === user.id)) return "owned by someone else (only their owner or an admin can enroll them)";
   if (c.company && c.company.status === "do_not_contact") return "their company is marked do not contact";
-  if (c.email_status === "bounced" || c.marketing_status === "bounced") return "their email address bounced";
+  const why = suppression && suppression.reason;
+  if (c.marketing_status === "complained" || why === "complained") return "they marked our email as spam";
+  if (c.email_status === "bounced" || c.marketing_status === "bounced" || why === "bounced") return "their email address bounced";
+  if (why === "manual") return "their address is on the firm's do-not-email list";
   if (existing && (existing.status === "active" || existing.status === "paused")) return "already in a sequence";
   if (!bd.nextAllowedStep(0, steps, c)) return "the sequence has no way to reach them (no email, phone or mailing option)";
   return null;
@@ -107,6 +117,16 @@ async function enroll(user, body) {
   }
   const byId = {}; contacts.forEach((c) => { byId[c.id] = c; });
 
+  // the firm's suppression list (crm-marketing.sql; none until it's installed)
+  const keyOf = (c) => String((c && c.work_email) || "").trim().toLowerCase();
+  const keys = Array.from(new Set(contacts.map(keyOf).filter(Boolean)));
+  const supp = {};
+  for (let i = 0; i < keys.length; i += 100) {
+    const list = keys.slice(i, i + 100).map((k) => '"' + k.replace(/["\\]/g, "") + '"').join(",");
+    const sr = await sb.rest("crm_suppressions?org_id=eq." + org + "&email_key=in.(" + encodeURIComponent(list) + ")&select=email_key,reason");
+    ((sr.ok && Array.isArray(sr.data)) ? sr.data : []).forEach((x) => { supp[x.email_key] = x; });
+  }
+
   // a company's space, for the {{building}} / {{suite}} / {{submarket}} fields
   const companyIds = Array.from(new Set(contacts.map((c) => c.company_id)));
   const tenancy = {};
@@ -117,12 +137,16 @@ async function enroll(user, body) {
   }
 
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
-  const fresh = [], restarts = [], skipped = [];
+  const fresh = [], restarts = [], skipped = [], warnings = [];
   let slot = 0;
   ids.forEach((id) => {
     const c = byId[id];
-    const why = enrollCheck(user, c, enrolls[id], steps);
+    const sup = c ? supp[keyOf(c)] : null;
+    const why = enrollCheck(user, c, enrolls[id], steps, sup);
     if (why) { skipped.push({ id: id, name: c ? c.full_name : "Unknown person", why: why }); return; }
+    if (c.marketing_status === "unsubscribed" || (sup && sup.reason === "unsubscribed")) {
+      warnings.push({ id: id, name: c.full_name, why: "unsubscribed from marketing: sequence emails will wait for you to send by hand" });
+    }
     const start = bd.startDate(today, slot++, perDay);
     const row = { program: program, status: "active", step: 0, next_touch_date: start, completed_at: null, warm: false, warm_reason: null,
       enrolled_at: new Date().toISOString(), created_by: user.id };
@@ -155,7 +179,7 @@ async function enroll(user, body) {
       method: "PATCH", headers: JSON_MIN, body: JSON.stringify({ outreach_status: "in_program" })
     });
   }
-  return okJSON({ ok: true, enrolled: enrolled, skipped: skipped });
+  return okJSON({ ok: true, enrolled: enrolled, skipped: skipped, warnings: warnings });
 }
 
 async function enrollment(user, body) {

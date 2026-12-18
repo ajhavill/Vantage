@@ -7,7 +7,11 @@
 // A message to or from a person in the CRM (their work email) becomes:
 //   * an `emails` row (owner = the teammate, body trimmed to ~20k characters)
 //   * a timeline touch on that person (touch_type email, source gmail,
-//     dedup 'gmail:<message id>' so a re-run never logs it twice)
+//     dedup 'gmail:<message id>' so a re-run never logs it twice). The touch
+//     is readable by the whole firm (assistants too), so it keeps only the
+//     subject and a short plain-text snippet (TOUCH_SNIPPET characters); the
+//     full text stays on the owner-only `emails` row it links to (email_id).
+//     Claude's reply summary reads the full text in memory only.
 // An INBOUND message from someone in a sequence is a reply:
 //   * the sequence stops for them and they are marked warm, with a call on
 //     Today (_warm.handleReply, the one reply path)
@@ -27,6 +31,13 @@ const bd = require("./_bd");
 const g = require("./_google");
 const warm = require("./_warm");
 const outreach = require("./_outreach");
+
+const TOUCH_SNIPPET = 280;
+// A short plain-text preview for the firm-wide timeline: never the whole email.
+function touchSnippet(text) {
+  const t = String(text || "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").replace(/\s+/g, " ").trim();
+  return t.length > TOUCH_SNIPPET ? t.slice(0, TOUCH_SNIPPET - 1).replace(/\s+\S*$/, "") + "…" : t;
+}
 
 const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
 const JSON_REP = { "Content-Type": "application/json", Prefer: "return=representation" };
@@ -232,7 +243,7 @@ async function syncMailbox(org, mb, ctx) {
     if (isReply) { meta.reply = true; if (ai) { meta.summary = ai.summary; meta.next_step = ai.next_step; } }
     const touch = await insertOnce("prospect_touches", {
       org_id: org, company_id: c.company_id, contact_id: c.id, touch_type: "email", direction: x.outbound ? "outbound" : "inbound",
-      occurred_at: at, subject: subject || null, body: text, notes: String(x.m.snippet || "").slice(0, 300), outcome: isReply ? "replied" : null,
+      occurred_at: at, subject: subject || null, body: null, notes: touchSnippet(text) || null, outcome: isReply ? "replied" : null,
       email_id: email ? email.id : null, source: "gmail", dedup_key: "gmail:" + x.m.id, meta: meta, created_by: mb.owner_id
     });
     if (email || touch) res.logged++;
@@ -293,4 +304,5 @@ exports.handler = async (event) => {
   return okJSON(out);
 };
 exports._run = run;
+exports._touchSnippet = touchSnippet;
 exports._summarize = summarize;

@@ -56,5 +56,10 @@ exports.handler = async (event) => {
   // the CRM's tables must exist before anything can be saved
   const probe = await sb.rest("crm_mailboxes?select=id&limit=1");
   if (!probe.ok) return okJSON({ ok: true, skipped: "The CRM's mail tables aren't installed yet (crm-sequences.sql)." });
-  return okJSON({ ok: true, url: g.authUrl(g.signState(user.id, user.org_id), user.email) });
+  // bind the state to this browser: the nonce goes in an HttpOnly cookie, its hash in the signed state
+  const nonce = g.newNonce();
+  const res = okJSON({ ok: true, url: g.authUrl(g.signState(user.id, user.org_id, null, nonce), user.email) });
+  res.headers["Set-Cookie"] = g.nonceCookie(nonce);
+  res.headers["Cache-Control"] = "no-store";
+  return res;
 };

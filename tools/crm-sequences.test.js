@@ -53,7 +53,7 @@ function uuid() { idn++; return "00000000-0000-4000-8000-" + String(idn).padStar
 function reset() {
   DB = { orgs: [{ id: ORG, created_at: "2020-01-01" }], profiles: [], crm_settings: [], crm_sequences: [], bd_templates: [], bd_queue: [], prospect_enrollments: [],
     prospect_contacts: [], prospect_companies: [], prospect_tenancies: [], prospect_touches: [], crm_tasks: [], crm_mailboxes: [], crm_mailbox_secrets: [],
-    crm_send_counts: [], emails: [], bd_job_runs: [] };
+    crm_send_counts: [], emails: [], bd_job_runs: [], crm_suppressions: [] };
 }
 const tick = () => new Promise((r) => setImmediate(r));
 function unq(v) { return String(v).replace(/^"|"$/g, ""); }
@@ -174,6 +174,10 @@ globalThis.fetch = async (url, opts) => {
     return jres({ access_token: "at-" + p.get("refresh_token"), expires_in: 3600 });
   }
   if (url.startsWith("https://oauth2.googleapis.com/revoke")) { G.revoked++; return jres({}); }
+  if (url.startsWith("https://fake.supabase.test/auth/v1/admin/users/")) {
+    const id = decodeURIComponent(url.split("/").pop()); const p = DB.profiles.find((x) => x.id === id);
+    return p ? jres({ id: id, email: G.authEmail || p.email }) : jres({ msg: "not found" }, 404);
+  }
   if (url === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") {
     const b = JSON.parse(opts.body); const id = "sent" + (G.sends.length + 1);
     G.sends.push({ raw: b.raw, auth: opts.headers.Authorization, threadId: b.threadId });
@@ -260,7 +264,7 @@ function decodeRaw(raw) { return Buffer.from(String(raw).replace(/-/g, "+").repl
   /* ---------- OAuth state ---------- */
   const T0 = Date.now();
   const st = g.signState(B, ORG, T0);
-  eq(g.readState(st, T0 + 1000), { userId: B, orgId: ORG }, "a fresh state reads back who started it");
+  eq(g.readState(st, T0 + 1000), { userId: B, orgId: ORG, nonceHash: "" }, "a fresh state reads back who started it");
   eq(g.readState(st, T0 + 11 * 60 * 1000), null, "a state older than 10 minutes is refused");
   const [pl, mac] = st.split(".");
   const forged = b64u(JSON.stringify({ u: A, o: ORG, e: T0 + 600000, n: "x" }));
@@ -536,21 +540,47 @@ function decodeRaw(raw) { return Buffer.from(String(raw).replace(/-/g, "+").repl
 
   /* ---------- connect + callback ---------- */
   seed({ noMailbox: true });
-  let cr = JSON.parse((await connect.handler({ httpMethod: "POST", headers: { authorization: "Bearer tok-" + B }, body: "{}" })).body);
+  let crRes = await connect.handler({ httpMethod: "POST", headers: { authorization: "Bearer tok-" + B }, body: "{}" });
+  let cr = JSON.parse(crRes.body);
   ok(cr.ok && /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/.test(cr.url), "Connect returns Google's consent page");
+  const setCookie = crRes.headers["Set-Cookie"] || "";
+  ok(/^crm_gstate=[0-9a-f]{48};/.test(setCookie) && /HttpOnly/.test(setCookie) && /Secure/.test(setCookie) && /SameSite=Lax/.test(setCookie) &&
+    /Path=\/\.netlify\/functions\//.test(setCookie) && /Max-Age=600/.test(setCookie), "Connect sets a 10-minute HttpOnly, Secure, SameSite=Lax nonce cookie for the functions path");
+  const nonce = /^crm_gstate=([0-9a-f]+)/.exec(setCookie)[1];
+  const cookieHdr = { cookie: "other=1; crm_gstate=" + nonce };
   const state = new URL(cr.url).searchParams.get("state");
+  ok(state.indexOf(nonce) < 0 && Buffer.from(state.split(".")[0], "base64").toString().indexOf(nonce) < 0, "the state carries only the nonce's hash, not the nonce");
   G.exchange = { access_token: "at-new", refresh_token: "rt-new", scope: "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly" };
-  let cb = await callback.handler({ queryStringParameters: { code: "c1", state: state } });
-  eq(cb.headers.Location, "https://vantage.test/crm.html?google=connected#settings", "the callback sends them back to Settings");
+  // finished in a different browser (no cookie, or someone else's): nothing connects
+  let cb = await callback.handler({ queryStringParameters: { code: "c1", state: state }, headers: {} });
+  ok(/google=browser/.test(cb.headers.Location) && DB.crm_mailboxes.length === 0, "a callback without the starting browser's cookie connects nothing");
+  cb = await callback.handler({ queryStringParameters: { code: "c1", state: state }, headers: { cookie: "crm_gstate=" + "ab".repeat(24) } });
+  ok(/google=browser/.test(cb.headers.Location) && DB.crm_mailboxes.length === 0, "…nor with another browser's nonce");
+  // the Google account must be the teammate's own login email
+  G.profileAddress = "someone.else@gmail.test";
+  const revokedBefore = G.revoked;
+  cb = await callback.handler({ queryStringParameters: { code: "c1", state: state }, headers: cookieHdr });
+  ok(/google=wrongaccount/.test(cb.headers.Location) && DB.crm_mailboxes.length === 0 && DB.crm_mailbox_secrets.length === 0, "a Google account that isn't their login email is refused");
+  ok(G.revoked === revokedBefore + 1, "…and the unused grant is revoked at Google");
+  G.profileAddress = null; G.authEmail = "other@havill.test";
+  cb = await callback.handler({ queryStringParameters: { code: "c1", state: state }, headers: cookieHdr });
+  ok(/google=wrongaccount/.test(cb.headers.Location) && DB.crm_mailboxes.length === 0, "the login email comes from the auth record, not an editable profile field");
+  G.authEmail = "B@Havill.test";
+  cb = await callback.handler({ queryStringParameters: { code: "c1", state: state }, headers: cookieHdr });
+  eq(cb.headers.Location, "https://vantage.test/crm.html?google=connected#settings", "the callback sends them back to Settings (email match ignores case)");
+  ok(/^crm_gstate=;/.test(cb.headers["Set-Cookie"] || "") && /Max-Age=0/.test(cb.headers["Set-Cookie"]), "…and clears the nonce cookie");
+  G.authEmail = null;
   ok(DB.crm_mailboxes.length === 1 && DB.crm_mailboxes[0].owner_id === B && DB.crm_mailboxes[0].address === "b@havill.test" && DB.crm_mailboxes[0].status === "connected", "the mailbox is recorded for the person who connected it");
   ok(DB.crm_mailbox_secrets[0].refresh_token_enc !== "rt-new" && g.decrypt(DB.crm_mailbox_secrets[0].refresh_token_enc) === "rt-new", "the refresh token is stored encrypted");
-  cb = await callback.handler({ queryStringParameters: { code: "c1", state: state.slice(0, -3) + "xyz" } });
+  cb = await callback.handler({ queryStringParameters: { code: "c1", state: state.slice(0, -3) + "xyz" }, headers: cookieHdr });
   ok(/google=expired/.test(cb.headers.Location) && DB.crm_mailboxes.length === 1, "a tampered state connects nothing");
   G.exchange.scope = "openid email";
-  cb = await callback.handler({ queryStringParameters: { code: "c1", state: g.signState(A, ORG) } });
+  const nA = g.newNonce();
+  cb = await callback.handler({ queryStringParameters: { code: "c1", state: g.signState(A, ORG, null, nA) }, headers: { cookie: "crm_gstate=" + nA } });
   ok(/google=scopes/.test(cb.headers.Location) && DB.crm_mailboxes.length === 1, "missing Gmail/Calendar permissions connect nothing");
+  const revokedBeforeDisconnect = G.revoked;
   cr = JSON.parse((await connect.handler({ httpMethod: "POST", headers: { authorization: "Bearer tok-" + B }, body: JSON.stringify({ action: "disconnect" }) })).body);
-  ok(cr.ok && DB.crm_mailboxes[0].status === "disconnected" && DB.crm_mailbox_secrets.length === 0 && G.revoked === 1, "Disconnect revokes and forgets the sign-in");
+  ok(cr.ok && DB.crm_mailboxes[0].status === "disconnected" && DB.crm_mailbox_secrets.length === 0 && G.revoked === revokedBeforeDisconnect + 1, "Disconnect revokes and forgets the sign-in");
   eq((await connect.handler({ httpMethod: "POST", headers: { authorization: "Bearer nobody" }, body: "{}" })).statusCode, 401, "Connect is for signed-in teammates only");
 
   /* ---------- one-off email ---------- */
@@ -569,6 +599,86 @@ function decodeRaw(raw) { return Buffer.from(String(raw).replace(/-/g, "+").repl
   DB.prospect_contacts.push(contactRow("d0000000-0000-4000-8000-0000000000b2", { company_id: CO_DNC }));
   res = await send1({ contactId: "d0000000-0000-4000-8000-0000000000b2", subject: "x", body: "y" });
   ok(res.ok === false && /do not contact/.test(res.error), "a do-not-contact company can't be emailed");
+
+  /* ---------- consent: automatic vs by hand ---------- */
+  // enrollment rules
+  ok(/spam/.test(ec(broker, contactRow("x", { marketing_status: "complained" }), null, steps3)), "someone who marked us as spam can't be enrolled");
+  ok(/bounced/.test(ec(broker, contactRow("x", { marketing_status: "bounced" }), null, steps3)), "a marketing bounce can't be enrolled");
+  ok(/spam/.test(ec(broker, contactRow("x"), null, steps3, { reason: "complained" })), "an address suppressed for a complaint can't be enrolled");
+  ok(/bounced/.test(ec(broker, contactRow("x"), null, steps3, { reason: "bounced" })), "an address suppressed for a bounce can't be enrolled");
+  ok(/do-not-email/.test(ec(broker, contactRow("x"), null, steps3, { reason: "manual" })), "an address on the do-not-email list can't be enrolled");
+  eq(ec(broker, contactRow("x"), null, steps3, { reason: "unsubscribed" }), null, "an unsubscribe-only suppression doesn't block enrolling");
+  seed();
+  const pU = "d0000000-0000-4000-8000-0000000000c1", pC = "d0000000-0000-4000-8000-0000000000c2", pS = "d0000000-0000-4000-8000-0000000000c3";
+  DB.prospect_contacts.push(contactRow(pU, { full_name: "Una Unsub", work_email: "una@acme.test", email_key: "una@acme.test", marketing_status: "unsubscribed" }),
+    contactRow(pC, { full_name: "Cal Complain", work_email: "cal@acme.test", email_key: "cal@acme.test", marketing_status: "complained" }),
+    contactRow(pS, { full_name: "Sue Suppressed", work_email: "Sue@Acme.test", email_key: "sue@acme.test" }));
+  DB.crm_suppressions.push({ org_id: ORG, email_key: "sue@acme.test", reason: "bounced" });
+  res = await callApi("tok-" + B, { action: "enroll", program: "seqA", contactIds: [pU, pC, pS] });
+  eq(res.enrolled, 1, "only the unsubscribed person is enrolled (complained and suppressed are refused)");
+  eq(res.skipped.map((x) => x.name).sort(), ["Cal Complain", "Sue Suppressed"], "…the refused are listed");
+  ok(res.warnings && res.warnings.length === 1 && res.warnings[0].name === "Una Unsub" && /send by hand/.test(res.warnings[0].why), "…and the unsubscribed one comes back with a warning");
+
+  // assistants can't approve or pause
+  DB.profiles.push({ id: "55555555-5555-4555-8555-555555555555", org_id: ORG, role: "assistant", email: "s@havill.test", full_name: "Sam Assist", active: true });
+  DB.crm_sequences[0].created_by = "55555555-5555-4555-8555-555555555555";
+  res = await callApi("tok-55555555-5555-4555-8555-555555555555", { action: "approve", program: "seqA" });
+  ok(res.ok === false && /broker or admin/.test(res.error), "an assistant can't approve a sequence, even one they made");
+  res = await callApi("tok-55555555-5555-4555-8555-555555555555", { action: "pause", program: "seqA" });
+  ok(res.ok === false && /broker or admin/.test(res.error) && DB.crm_sequences[0].status === "approved", "an assistant can't pause a sequence");
+
+  // automatic sends skip anyone who opted out; they stay on Today
+  seed();
+  person(1, { contact: { marketing_status: "unsubscribed" } }); person(2, { contact: { marketing_status: "complained" } });
+  person(3, { contact: { marketing_status: "bounced" } }); person(4);
+  person(5);
+  DB.crm_suppressions.push({ org_id: ORG, email_key: "p5@acme.test", reason: "unsubscribed" });
+  out = await autosend._run(ORG, SETTINGS(), WED_10AM);
+  eq([out.counts.sent, out.counts.opted_out, G.sends.length], [1, 4, 1], "autosend: only the person who didn't opt out is emailed");
+  ok(["q1", "q2", "q3", "q5"].every((id) => DB.bd_queue.find((q) => q.id === id).status === "pending"), "…the opted-out emails stay pending on Today");
+  eq(DB.crm_send_counts[0].sent, 1, "…and use none of the daily cap");
+  // by hand: an unsubscribe doesn't block a broker's click; a complaint or bounce does
+  const mbB = Object.assign({ owner: { full_name: "Bea Broker" } }, DB.crm_mailboxes[0]);
+  r = await outreach.sendQueueRow(DB.bd_queue.find((q) => q.id === "q1"), { orgId: ORG, mailbox: mbB });
+  ok(r.ok && G.sends.length === 2, "a broker clicking Send can still email someone who only unsubscribed from marketing");
+  r = await outreach.sendQueueRow(DB.bd_queue.find((q) => q.id === "q5"), { orgId: ORG, mailbox: mbB });
+  ok(r.ok && G.sends.length === 3, "…including when the unsubscribe is on the suppression list");
+  r = await outreach.sendQueueRow(DB.bd_queue.find((q) => q.id === "q2"), { orgId: ORG, mailbox: mbB });
+  ok(r.refused && /spam/.test(r.error) && G.sends.length === 3 && DB.bd_queue.find((q) => q.id === "q2").status === "pending", "a complained address is refused by hand too, with a plain message");
+  r = await outreach.sendQueueRow(DB.bd_queue.find((q) => q.id === "q3"), { orgId: ORG, mailbox: mbB });
+  ok(r.refused && /bounced/.test(r.error) && G.sends.length === 3, "a bounced address is refused by hand");
+  DB.crm_suppressions.push({ org_id: ORG, email_key: "p4@acme.test", reason: "complained" });
+  DB.bd_queue.push(Object.assign({}, DB.bd_queue.find((q) => q.id === "q1"), { id: "q4b", prospect_contact_id: DB.bd_queue.find((q) => q.id === "q4").prospect_contact_id, enrollment_id: DB.bd_queue.find((q) => q.id === "q4").enrollment_id,
+    email: "p4@acme.test", status: "pending", dedup_key: "x4b" }));
+  r = await outreach.sendQueueRow(DB.bd_queue.find((q) => q.id === "q4b"), { orgId: ORG, mailbox: mbB });
+  ok(r.refused && G.sends.length === 3, "a suppressed (complained) address is refused even if the person record looks fine");
+  // the composer follows the same rules
+  seed();
+  const cU = "d0000000-0000-4000-8000-0000000000d1", cC = "d0000000-0000-4000-8000-0000000000d2";
+  DB.prospect_contacts.push(contactRow(cU, { marketing_status: "unsubscribed" }), contactRow(cC, { work_email: "cc@acme.test", email_key: "cc@acme.test", marketing_status: "complained" }));
+  const sendAs = async (body) => JSON.parse((await sendEmail.handler({ httpMethod: "POST", headers: { authorization: "Bearer tok-" + B }, body: JSON.stringify(body) })).body);
+  res = await sendAs({ contactId: cC, subject: "Hi", body: "Hello" });
+  ok(res.ok === false && /spam/.test(res.error) && G.sends.length === 0, "the composer refuses someone who marked us as spam");
+  res = await sendAs({ to: "cc@acme.test", subject: "Hi", body: "Hello" });
+  ok(res.ok === false && /spam/.test(res.error) && G.sends.length === 0, "…even typed as a bare address");
+  DB.crm_suppressions.push({ org_id: ORG, email_key: "gone@else.test", reason: "bounced" });
+  res = await sendAs({ to: "gone@else.test", subject: "Hi", body: "Hello" });
+  ok(res.ok === false && /bounced/.test(res.error) && G.sends.length === 0, "the composer refuses a suppressed bounced address");
+  res = await sendAs({ contactId: cU, subject: "Hi", body: "Hello" });
+  ok(res.ok && G.sends.length === 1, "…but sends to someone who only unsubscribed from marketing");
+
+  /* ---------- Gmail sync keeps only a snippet on the firm-wide timeline ---------- */
+  p = seedSync();
+  const longText = "Yes, let's talk about our renewal next year. " + "We have some private details about headcount and budget here. ".repeat(20);
+  G.messages.m1 = gmsg("m1", { From: "Pat Example <pat@acme.test>", To: "b@havill.test", Subject: "Re: Hi Pat" }, longText);
+  await mailSync._run(ORG, WED_10AM);
+  const tm1 = DB.prospect_touches.find((t) => t.dedup_key === "gmail:m1");
+  ok(tm1 && tm1.subject === "Re: Hi Pat" && tm1.body == null, "the timeline touch doesn't carry the email body");
+  ok(tm1.notes && tm1.notes.length <= 280 && /renewal/.test(tm1.notes) && /…$/.test(tm1.notes), "…just a short plain-text snippet");
+  const em1 = DB.emails.find((e) => e.external_id === "m1");
+  ok(em1 && tm1.email_id === em1.id && em1.body.length > 1000, "…linked to the owner-only email row, which keeps the full text");
+  ok(G.anthropicCalls >= 1 && /renewal/.test(tm1.meta.summary || ""), "Claude still summarised the reply");
+  eq(mailSync._touchSnippet("  a\n\n b\t c "), "a b c", "the snippet is single-line plain text");
 
   /* ---------- not set up: quiet exits ---------- */
   const saved = process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_ID;

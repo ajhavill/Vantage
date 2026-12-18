@@ -132,6 +132,8 @@ function seedForm(over) {
   return f;
 }
 const ago = (s) => Date.now() - s * 1000;
+// the server-signed page-load token, as if the page loaded `s` seconds ago
+const tok = (f, s) => form._test.formToken(f.id, ago(s));
 function post(body, ip) {
   return form.handler({ httpMethod: "POST", headers: { "x-nf-client-connection-ip": ip || "203.0.113.9", "user-agent": "test" }, body: JSON.stringify(body) });
 }
@@ -139,23 +141,23 @@ function post(body, ip) {
 /* ================= form validation ================= */
 test("validation: honeypot is a silent success", () => {
   const f = { kind: "newsletter", fields: formsLib.TEMPLATES.newsletter.fields, consent_text: "x" };
-  const v = form._test.validateSubmission(f, { hp: "http://spam", started_at: ago(10), data: {} });
+  const v = form._test.validateSubmission(f, { hp: "http://spam", token: tok(f, 10), data: {} });
   assert.strictEqual(v.ok, false); assert.strictEqual(v.silent, true);
 });
 test("validation: too fast and too old are refused", () => {
   const f = { kind: "inquiry", fields: formsLib.TEMPLATES.blank.fields };
   const data = { full_name: "Jo", work_email: "jo@acme.com" };
-  assert.match(form._test.validateSubmission(f, { started_at: Date.now() - 500, data }).error, /quick/);
-  assert.match(form._test.validateSubmission(f, { started_at: Date.now() - 2 * 86400000, data }).error, /reload/);
+  assert.match(form._test.validateSubmission(f, { token: tok(f, 0.5), data }).error, /quick/);
+  assert.match(form._test.validateSubmission(f, { token: tok(f, 2 * 86400), data }).error, /reload/);
   assert.match(form._test.validateSubmission(f, { data }).error, /reload/);
 });
 test("validation: required fields and email format", () => {
   const f = { kind: "inquiry", fields: formsLib.TEMPLATES.inquiry.fields };
-  const v1 = form._test.validateSubmission(f, { started_at: ago(5), data: { work_email: "a@acme.com" } });
+  const v1 = form._test.validateSubmission(f, { token: tok(f, 5), data: { work_email: "a@acme.com" } });
   assert.match(v1.error, /Full name/); assert.match(v1.error, /Company/);
-  const v2 = form._test.validateSubmission(f, { started_at: ago(5), data: { full_name: "A", work_email: "not-an-email", company: "Acme" } });
+  const v2 = form._test.validateSubmission(f, { token: tok(f, 5), data: { full_name: "A", work_email: "not-an-email", company: "Acme" } });
   assert.match(v2.error, /email/);
-  const v3 = form._test.validateSubmission(f, { started_at: ago(5), data: { full_name: "Ann Lee", work_email: "Ann@Acme.com ", company: "Acme", timing: "Bogus choice", current_square_feet: "5,000" } });
+  const v3 = form._test.validateSubmission(f, { token: tok(f, 5), data: { full_name: "Ann Lee", work_email: "Ann@Acme.com ", company: "Acme", timing: "Bogus choice", current_square_feet: "5,000" } });
   assert.ok(v3.ok); assert.strictEqual(v3.mapped.work_email, "ann@acme.com");
   assert.strictEqual(v3.data.timing, undefined, "a choice not in the list is dropped");
   assert.match(v3.mapped.notes, /Current square feet: 5,000/);
@@ -163,8 +165,8 @@ test("validation: required fields and email format", () => {
 test("validation: newsletter needs the opt-in box ticked", () => {
   const f = { kind: "newsletter", fields: formsLib.TEMPLATES.newsletter.fields, consent_text: "Yes" };
   const data = { full_name: "A B", work_email: "a@acme.com" };
-  assert.match(form._test.validateSubmission(f, { started_at: ago(5), data }).error, /tick/);
-  assert.ok(form._test.validateSubmission(f, { started_at: ago(5), data, consent: true }).ok);
+  assert.match(form._test.validateSubmission(f, { token: tok(f, 5), data }).error, /tick/);
+  assert.ok(form._test.validateSubmission(f, { token: tok(f, 5), data, consent: true }).ok);
 });
 test("free-mail and company planning", () => {
   const p = form._test.companyPlan;
@@ -211,7 +213,7 @@ test("GET: drafts are hidden; published shows only public parts", async () => {
 test("POST: new visitor becomes company + person, subscribed, touch logged", async () => {
   reset();
   const f = seedForm({ add_to_list_id: "list-9" });
-  const r = await post({ slug: f.slug, data: { full_name: "Ann Lee", work_email: "ann@acme.com", company: "Acme Corp" }, consent: true, started_at: ago(8) });
+  const r = await post({ slug: f.slug, data: { full_name: "Ann Lee", work_email: "ann@acme.com", company: "Acme Corp" }, consent: true, token: tok(f, 8) });
   assert.strictEqual(r.statusCode, 200, r.body);
   assert.deepStrictEqual(JSON.parse(r.body), { ok: true, message: "Thanks!" });
   assert.strictEqual(db.prospect_companies.length, 1);
@@ -236,23 +238,87 @@ test("POST: existing person keeps their data and their unsubscribe", async () =>
   db.prospect_companies.push(derive("prospect_companies", { id: "co-1", org_id: ORG, name: "Acme Corp", domain: "acme.com", owner_id: U.A }));
   db.prospect_contacts.push(derive("prospect_contacts", { id: "p-1", org_id: ORG, company_id: "co-1", full_name: "Ann Lee", work_email: "Ann@Acme.com", title: "CFO", direct_phone: null, marketing_status: "unsubscribed", owner_id: U.A, custom: {} }));
   f.fields = f.fields.concat([{ key: "title", label: "Title", type: "text", maps_to: "title" }, { key: "phone", label: "Phone", type: "phone", maps_to: "phone" }]);
-  const r = await post({ slug: f.slug, data: { full_name: "Annie L", work_email: "ann@acme.com", company: "Other Co", title: "Intern", phone: "(310) 555-0100" }, consent: true, started_at: ago(8) });
+  const r = await post({ slug: f.slug, data: { full_name: "Annie L", work_email: "ann@acme.com", company: "Other Co", title: "Intern", phone: "(310) 555-0100" }, consent: true, token: tok(f, 8) });
   assert.strictEqual(r.statusCode, 200, r.body);
   assert.strictEqual(db.prospect_contacts.length, 1, "matched by email, not duplicated");
   const p = db.prospect_contacts[0];
   assert.strictEqual(p.title, "CFO"); assert.strictEqual(p.full_name, "Ann Lee"); assert.strictEqual(p.owner_id, U.A);
-  assert.strictEqual(p.direct_phone, "(310) 555-0100", "blank filled");
+  assert.strictEqual(p.direct_phone, null, "a public form never fills an existing person's blanks");
   assert.strictEqual(p.marketing_status, "unsubscribed");
-  assert.match(db.prospect_touches[0].notes, /stay off marketing email/);
+  assert.match(db.prospect_touches[0].body, /Phone: \(310\) 555-0100/, "the answers stay on the timeline touch");
+  assert.match(db.crm_form_submissions[0].data.phone, /555-0100/, "…and on the submission");
+});
+test("POST: an existing person isn't subscribed or changed by someone typing their email", async () => {
+  reset();
+  const f = seedForm();
+  db.prospect_companies.push(derive("prospect_companies", { id: "co-2", org_id: ORG, name: "Initech", domain: null, owner_id: U.A }));
+  db.prospect_contacts.push(derive("prospect_contacts", { id: "p-2", org_id: ORG, company_id: "co-2", full_name: "Peter Gibbons", first_name: null, last_name: null, work_email: "peter@initech.com", marketing_status: "none", owner_id: U.A, custom: {} }));
+  const r = await post({ slug: f.slug, data: { full_name: "Peter Gibbons", work_email: "peter@initech.com", company: "Initech" }, consent: true, token: tok(f, 8) });
+  assert.strictEqual(r.statusCode, 200, r.body);
+  const p = db.prospect_contacts[0];
+  assert.strictEqual(p.marketing_status, "none", "consent is not flipped on an existing record");
+  assert.strictEqual(p.consent_source, undefined);
+  assert.strictEqual(p.first_name, null, "no blanks filled");
+  assert.strictEqual(db.prospect_companies[0].domain, null, "the existing company's blank domain isn't filled either");
+  assert.match(db.prospect_touches[0].notes, /already in the CRM/);
+  assert.strictEqual(db.crm_form_submissions[0].consent, true, "the tick is kept on the submission");
+});
+test("consent: only a new person gets it", () => {
+  const c = form._test.consentPatch;
+  assert.deepStrictEqual(c("newsletter", true, { marketing_status: "none" }, "nl", "T", false).patch, {});
+  assert.match(c("newsletter", true, { marketing_status: "none" }, "nl", "T", false).note, /wasn't changed/);
+  assert.strictEqual(c("newsletter", true, { marketing_status: "none" }, "nl", "T", true).patch.marketing_status, "subscribed");
+});
+test("token: server-stamped load time is required and can't be forged", async () => {
+  reset();
+  const f = seedForm();
+  const data = { full_name: "Ann Lee", work_email: "ann@acme.com" };
+  // a browser-supplied start time alone is no longer accepted
+  let r = await post({ slug: f.slug, data, consent: true, started_at: ago(30) });
+  assert.strictEqual(r.statusCode, 400); assert.match(JSON.parse(r.body).error, /reload/);
+  // a token for another form doesn't work here
+  r = await post({ slug: f.slug, data, consent: true, token: form._test.formToken("some-other-form", ago(30)) });
+  assert.strictEqual(r.statusCode, 400);
+  // a backdated token with a forged signature doesn't work
+  const good = tok(f, 1);
+  const forgedPayload = Buffer.from(JSON.stringify({ f: f.id, t: ago(30) })).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  r = await post({ slug: f.slug, data, consent: true, token: forgedPayload + "." + good.split(".")[1] });
+  assert.strictEqual(r.statusCode, 400);
+  // too fast / too old, measured from the token
+  r = await post({ slug: f.slug, data, consent: true, token: tok(f, 1) });
+  assert.match(JSON.parse(r.body).error, /quick/);
+  r = await post({ slug: f.slug, data, consent: true, token: tok(f, 25 * 3600) });
+  assert.match(JSON.parse(r.body).error, /reload/);
+  assert.strictEqual(db.crm_form_submissions.length, 0);
+  // GET hands out a fresh token for this form, never cached
+  const g = await form.handler({ httpMethod: "GET", queryStringParameters: { s: f.slug } });
+  const j = JSON.parse(g.body);
+  assert.ok(form._test.readFormToken(j.form.token, f.id) > 0);
+  assert.strictEqual(g.headers["Cache-Control"], "no-store");
+});
+test("per-form cap: 60 an hour, then a friendly refusal that saves nothing", async () => {
+  reset();
+  const f = seedForm();
+  const recent = new Date(Date.now() - 10 * 60000).toISOString();
+  for (let i = 0; i < form._test.FORM_HOURLY_MAX; i++) db.crm_form_submissions.push({ id: "s" + i, org_id: ORG, form_id: f.id, created_at: recent, ip_hash: "h" + i });
+  const r = await post({ slug: f.slug, data: { full_name: "Zed", work_email: "zed@acme.com" }, consent: true, token: tok(f, 8) }, "192.0.2.77");
+  assert.strictEqual(r.statusCode, 429);
+  assert.match(JSON.parse(r.body).error, /try again later/);
+  assert.strictEqual(db.prospect_contacts.length, 0);
+  assert.strictEqual(db.crm_form_submissions.length, form._test.FORM_HOURLY_MAX);
+  // older submissions don't count
+  db.crm_form_submissions.forEach((x) => { x.created_at = new Date(Date.now() - 2 * 3600000).toISOString(); });
+  const r2 = await post({ slug: f.slug, data: { full_name: "Zed", work_email: "zed@acme.com" }, consent: true, token: tok(f, 8) }, "192.0.2.78");
+  assert.strictEqual(r2.statusCode, 200, r2.body);
 });
 test("POST: free-mail inquiry makes an Individual company and a task", async () => {
   reset();
   const f = seedForm({ slug: "space-needs", kind: "inquiry", fields: formsLib.TEMPLATES.inquiry.fields, consent_text: null, owner_id: U.A });
-  const r = await post({ slug: f.slug, data: { full_name: "Jo Park", work_email: "jo@gmail.com", company: "", phone: "", timing: "6-12 months" }, started_at: ago(30) });
+  const r = await post({ slug: f.slug, data: { full_name: "Jo Park", work_email: "jo@gmail.com", company: "", phone: "", timing: "6-12 months" }, token: tok(f, 30) });
   // company is required on the inquiry template
   assert.strictEqual(r.statusCode, 400);
   f.fields = f.fields.map((x) => x.key === "company" ? Object.assign({}, x, { required: false }) : x);
-  const r2 = await post({ slug: f.slug, data: { full_name: "Jo Park", work_email: "jo@gmail.com", timing: "6-12 months" }, started_at: ago(30) });
+  const r2 = await post({ slug: f.slug, data: { full_name: "Jo Park", work_email: "jo@gmail.com", timing: "6-12 months" }, token: tok(f, 30) });
   assert.strictEqual(r2.statusCode, 200, r2.body);
   assert.strictEqual(db.prospect_companies[0].name, "Individual — Jo Park");
   assert.strictEqual(db.prospect_companies[0].domain, null);
@@ -267,7 +333,7 @@ test("POST: company found by email domain", async () => {
   reset();
   const f = seedForm({ fields: [{ key: "email", label: "Email", type: "email", required: true, maps_to: "work_email" }], consent_text: null, kind: "landing", redirect_url: "https://files.test/report.pdf" });
   db.prospect_companies.push(derive("prospect_companies", { id: "co-7", org_id: ORG, name: "Globex Corporation", domain: "globex.com" }));
-  const r = await post({ slug: f.slug, data: { email: "hank@globex.com" }, started_at: ago(8) });
+  const r = await post({ slug: f.slug, data: { email: "hank@globex.com" }, token: tok(f, 8) });
   assert.deepStrictEqual(JSON.parse(r.body), { ok: true, redirect: "https://files.test/report.pdf" });
   assert.strictEqual(db.prospect_companies.length, 1);
   assert.strictEqual(db.prospect_contacts[0].company_id, "co-7");
@@ -276,15 +342,15 @@ test("POST: company found by email domain", async () => {
 test("POST: honeypot saves nothing; drafts refuse; size cap; rate limit", async () => {
   reset();
   const f = seedForm();
-  const hp = await post({ slug: f.slug, data: { full_name: "Bot", work_email: "bot@spam.com" }, consent: true, started_at: ago(8), hp: "x" });
+  const hp = await post({ slug: f.slug, data: { full_name: "Bot", work_email: "bot@spam.com" }, consent: true, token: tok(f, 8), hp: "x" });
   assert.strictEqual(hp.statusCode, 200);
   assert.strictEqual(db.prospect_contacts.length + db.crm_form_submissions.length, 0);
   const draft = seedForm({ slug: "hidden-form", status: "draft" });
-  assert.strictEqual((await post({ slug: draft.slug, data: {}, started_at: ago(8) })).statusCode, 404);
-  const big = await post({ slug: f.slug, data: { full_name: "x".repeat(form._test.MAX_BODY) }, started_at: ago(8) });
+  assert.strictEqual((await post({ slug: draft.slug, data: {}, token: tok(draft, 8) })).statusCode, 404);
+  const big = await post({ slug: f.slug, data: { full_name: "x".repeat(form._test.MAX_BODY) }, token: tok(f, 8) });
   assert.strictEqual(big.statusCode, 413);
   const codes = [];
-  for (let i = 0; i < 7; i++) codes.push((await post({ slug: f.slug, data: { full_name: "P " + i, work_email: "p" + i + "@acme.com" }, consent: true, started_at: ago(8) }, "198.51.100.7")).statusCode);
+  for (let i = 0; i < 7; i++) codes.push((await post({ slug: f.slug, data: { full_name: "P " + i, work_email: "p" + i + "@acme.com" }, consent: true, token: tok(f, 8) }, "198.51.100.7")).statusCode);
   assert.deepStrictEqual(codes, [200, 200, 200, 200, 200, 429, 429]);
   const opt = await form.handler({ httpMethod: "OPTIONS" });
   assert.strictEqual(opt.statusCode, 204);

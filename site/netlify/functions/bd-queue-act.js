@@ -143,6 +143,7 @@ exports.handler = async (event) => {
       });
       if (res.ok) { sent++; continue; }
       if (res.busy) continue;
+      if (res.refused || res.optedOut) { failed.push({ id: r.id, contact: r.contact_name, error: res.error }); continue; }
       if (res.capped || (mailbox && !took && !res.blocked)) { failed.push({ id: r.id, contact: r.contact_name, error: res.error || "That Gmail reached today's limit of " + cap + " — it goes next business day." }); continue; }
       if (res.sendFailed && took) await sb.rest("rpc/crm_return_send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_mailbox: mailbox.id, p_day: day }) });
       if (res.sendFailed || res.blocked) failed.push({ id: r.id, contact: r.contact_name, error: res.error });

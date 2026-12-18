@@ -395,6 +395,7 @@ begin
 end; $$;
 
 -- Bounce / complaint from the Resend webhook, matched on Resend's email id.
+-- A complaint also stops the person's sequences and skips their waiting emails.
 create or replace function public.crm_mail_event(p_resend_id text, p_kind text, p_meta jsonb default '{}'::jsonb)
 returns boolean language plpgsql security definer set search_path = public as $$
 declare r record;
@@ -423,6 +424,17 @@ begin
     if r.contact_id is not null then
       update public.prospect_contacts set marketing_status = 'complained' where id = r.contact_id;
     end if;
+    -- a spam complaint ends every sequence for that person (by record or by
+    -- address) and nothing already drafted for them goes out
+    update public.prospect_enrollments set status = 'stopped', next_touch_date = null, updated_at = now()
+     where org_id = r.org_id and status in ('active','paused')
+       and contact_id in (select pc.id from public.prospect_contacts pc
+                           where pc.org_id = r.org_id and (pc.id = r.contact_id or pc.email_key = lower(trim(r.email))));
+    update public.bd_queue set status = 'skipped', error = 'They marked our email as spam', updated_at = now()
+     where org_id = r.org_id and status in ('pending','failed') and touch_type = 'email'
+       and (lower(trim(coalesce(email, ''))) = lower(trim(r.email))
+            or prospect_contact_id in (select pc.id from public.prospect_contacts pc
+                                        where pc.org_id = r.org_id and (pc.id = r.contact_id or pc.email_key = lower(trim(r.email)))));
   end if;
   perform public.crm_campaign_stats(r.campaign_id);
   return true;

@@ -8,7 +8,8 @@
 //
 // One-to-one email is not marketing: a person who unsubscribed from the
 // newsletter can still get a personal email. A company marked do-not-contact
-// cannot. Env: the Google OAuth env vars (see _google.js).
+// cannot, and neither can an address that complained (marked us as spam),
+// hard-bounced or is on the firm's do-not-email list. Env: the Google OAuth env vars (see _google.js).
 
 const sb = require("./_sb");
 const g = require("./_google");
@@ -41,13 +42,17 @@ exports.handler = async (event) => {
   if (body.contactId) {
     if (!sb.isUuid(body.contactId)) return okJSON({ ok: false, error: "Unknown person." });
     const cr = await sb.rest("prospect_contacts?org_id=eq." + user.org_id + "&id=eq." + body.contactId +
-      "&select=id,company_id,full_name,work_email,email_status,company:prospect_companies(status)&limit=1");
+      "&select=id,company_id,full_name,work_email,email_status,marketing_status,company:prospect_companies(status)&limit=1");
     contact = cr.ok && cr.data && cr.data[0];
     if (!contact) return okJSON({ ok: false, error: "That person wasn't found." });
     if (contact.company && contact.company.status === "do_not_contact") return okJSON({ ok: false, error: "This company is marked do not contact. Nothing was sent." });
   }
   const to = String(body.to || (contact && contact.work_email) || "").trim().toLowerCase();
   if (!g.validAddress(to)) return okJSON({ ok: false, error: "That email address doesn't look right." });
+  // the person's record applies only when sending to their own address
+  const ownAddr = contact && String(contact.work_email || "").trim().toLowerCase() === to;
+  const consent = await outreach.consentCheck(user.org_id, to, ownAddr ? contact : null, false);
+  if (consent && consent.refuse) return okJSON({ ok: false, error: consent.error });
 
   const mailbox = await outreach.mailboxFor(user.id);
   if (!mailbox) {

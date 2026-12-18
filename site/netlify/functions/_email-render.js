@@ -677,7 +677,7 @@ async function startCampaignSend(sb, orgId, campaign, env) {
 
 module.exports = {
   esc, safeHttp, safeLink, validEmail, emailKey, DEFAULT_BRAND, BLOCK_TYPES,
-  linkSecret, signClick, verifyClick, internalSig, newToken, TOKEN_RE, makeLinks, b64url,
+  linkSecret, signClick, verifyClick, internalSig, safeEqual, newToken, TOKEN_RE, makeLinks, b64url,
   inline, inlineText, cleanBlocks, blockProblems, renderEmail, buildingUrl,
   siteUrl, sendReadiness, fromHeader, buildMessage,
   FILTER_FIELDS, normalizeFilters, matchPerson, bestTenancy, sfOf,

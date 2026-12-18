@@ -48,6 +48,7 @@
     fetch(fn, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t: t }) })
       .then(function (r) { return r.json(); })
       .then(function (j) {
+        if (j && !j.ok && j.retry) { go.disabled = false; go.textContent = "Try again"; say("Something went wrong", j.error || "That didn't go through \u2014 please try again."); return; }
         go.style.display = "none";
         if (j && j.ok) say("You're unsubscribed", j.test ? "This was a test email, so nothing changed." : "You won't get marketing emails" + ((j.firm || firm) ? " from " + (j.firm || firm) : "") + " again.");
         else { note.style.display = "none"; say("Link not valid", (j && j.error) || "This unsubscribe link isn't valid anymore."); }

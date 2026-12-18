@@ -124,7 +124,7 @@
       btn.disabled = true; var label = btn.textContent; btn.textContent = "Sending…";
       fetch(API, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: form.slug, data: data, consent: !!(c && c.checked), started_at: started, hp: (f.querySelector('[name="__website_url"]') || {}).value || "" })
+        body: JSON.stringify({ slug: form.slug, token: form.token || "", data: data, consent: !!(c && c.checked), started_at: started, hp: (f.querySelector('[name="__website_url"]') || {}).value || "" })
       }).then(function (r) { return r.json().catch(function () { return { ok: false }; }); }).then(function (j) {
         if (j && j.ok && j.redirect) { location.href = j.redirect; return; }
         if (j && j.ok) {

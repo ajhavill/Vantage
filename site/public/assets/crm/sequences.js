@@ -468,11 +468,13 @@
             return CRM.api("crm-sequences", { action: "enroll", program: program, contactIds: ids }).then(function (res) {
               if (res.skipped && !Array.isArray(res.skipped)) { CRM.toast(res.skipped, "err"); return false; }
               done += res.enrolled || 0;
-              var sk = res.skipped || [];
+              var sk = res.skipped || [], wn = res.warnings || [];
               var out = w.querySelector("#sqResult");
               out.innerHTML = '<div class="sq-banner ' + (res.enrolled ? "green" : "amber") + '"><b>' + (res.enrolled || 0) + " enrolled.</b>" +
                 (sk.length ? " " + sk.length + " skipped:<ul class=\"sq-skip\">" + sk.slice(0, 40).map(function (s) { return "<li>" + E(s.name) + " — " + E(s.why) + "</li>"; }).join("") +
-                  (sk.length > 40 ? "<li>…and " + (sk.length - 40) + " more</li>" : "") + "</ul>" : "") + "</div>";
+                  (sk.length > 40 ? "<li>…and " + (sk.length - 40) + " more</li>" : "") + "</ul>" : "") +
+                (wn.length ? " Note:<ul class=\"sq-skip\">" + wn.slice(0, 40).map(function (s) { return "<li>" + E(s.name) + " — " + E(s.why) + "</li>"; }).join("") +
+                  (wn.length > 40 ? "<li>…and " + (wn.length - 40) + " more</li>" : "") + "</ul>" : "") + "</div>";
               if (res.enrolled) CRM.toast(res.enrolled + " enrolled");
               picked = {}; var c = w.querySelector("#sqCount"); if (c) c.textContent = "";
               w.querySelectorAll("#sqPick input").forEach(function (i) { i.checked = false; });
@@ -573,7 +575,9 @@
     if (q) {
       var msg = { connected: "Gmail and Calendar are connected.", denied: "Google access wasn't allowed, so nothing was connected.", expired: "That took too long. Please connect again.",
         scopes: "Google didn't grant every permission (send, read mail, read calendar). Please connect again and allow all of them.",
-        norefresh: "Google didn't give a lasting sign-in. Please connect again." }[q] || "Connecting Google didn't work. Please try again.";
+        norefresh: "Google didn't give a lasting sign-in. Please connect again.",
+        wrongaccount: "That Google account isn't your Vantage login email. Connect the Gmail you sign in to Vantage with.",
+        browser: "Please finish connecting Google in the same browser you started in, then try again." }[q] || "Connecting Google didn't work. Please try again.";
       CRM.toast(msg, q === "connected" ? "" : "err");
       try { history.replaceState(null, "", location.pathname + location.hash); } catch (e) { /* fine */ }
     }

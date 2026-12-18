@@ -177,9 +177,13 @@ create or replace function public.crm_return_send(p_mailbox uuid, p_day date)
 returns void language sql security definer set search_path = public as $$
   update public.crm_send_counts set sent = greatest(sent - 1, 0) where mailbox_id = p_mailbox and day = p_day;
 $$;
-revoke all on function public.crm_take_send(uuid, date, integer) from public;
-revoke all on function public.crm_count_send(uuid, date) from public;
-revoke all on function public.crm_return_send(uuid, date) from public;
+-- Server-only: Supabase grants execute on new functions to anon and
+-- authenticated by default, so revoke from them by name (not just public).
+-- (crm_sequences_guard / crm_steps_changed are trigger functions: they can't be
+-- called directly.)
+revoke all on function public.crm_take_send(uuid, date, integer) from public, anon, authenticated;
+revoke all on function public.crm_count_send(uuid, date) from public, anon, authenticated;
+revoke all on function public.crm_return_send(uuid, date) from public, anon, authenticated;
 grant execute on function public.crm_take_send(uuid, date, integer) to service_role;
 grant execute on function public.crm_count_send(uuid, date) to service_role;
 grant execute on function public.crm_return_send(uuid, date) to service_role;
