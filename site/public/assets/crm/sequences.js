@@ -638,7 +638,7 @@
         if (bSync) bSync.onclick = function () {
           bSync.disabled = true; bSync.textContent = "Checking…";
           CRM.token().then(function (tok) {
-            return fetch("/.netlify/functions/crm-mail-sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: "now", token: tok }) });
+            return fetch("/.netlify/functions/run-job", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ job: "crm-mail-sync", token: tok }) });
           }).then(function (res) { return res.json().catch(function () { return {}; }); }).then(function (j) {
             var mineRes = (j.mailboxes || []).filter(function (x) { return x.mailbox === mine.address; })[0];
             CRM.toast(j.skipped ? j.skipped : mineRes ? (mineRes.error ? "Couldn't check: " + mineRes.error : mineRes.logged + " new email" + (mineRes.logged === 1 ? "" : "s") + " logged" + (mineRes.replies ? ", " + mineRes.replies + " repl" + (mineRes.replies === 1 ? "y" : "ies") : "")) : "Checked");

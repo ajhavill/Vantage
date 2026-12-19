@@ -519,7 +519,7 @@
     btnEl.disabled = true; btnEl.textContent = "Running…";
     token(function (t) {
       if (!t) { btnEl.disabled = false; btnEl.textContent = label; alert("You're signed out — sign in again and retry."); return; }
-      fetch("/.netlify/functions/bd-cadence", { method: "POST", body: JSON.stringify({ token: t, run: "now" }) })
+      fetch("/.netlify/functions/run-job", { method: "POST", body: JSON.stringify({ job: "bd-cadence", token: t }) })
         .then(jsonOrError)
         .then(function (d) { if (d && d.error) alert(d.error); load(); })
         .catch(function () { load(); })
@@ -1704,7 +1704,7 @@
   function runJob(fn, btn) {
     var label = btn.textContent; btn.disabled = true; btn.textContent = "Checking…";
     token(function (t) {
-      fetch("/.netlify/functions/" + fn, { method: "POST", body: JSON.stringify({ token: t, run: "now" }) })
+      fetch("/.netlify/functions/run-job", { method: "POST", body: JSON.stringify({ job: fn, token: t }) })
         .then(jsonOrError)
         .then(function (d) {
           btn.disabled = false; btn.textContent = label;
