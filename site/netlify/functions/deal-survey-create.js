@@ -25,6 +25,7 @@ const { getStore, connectLambda } = require("@netlify/blobs");
 const crypto = require("crypto");
 const sb = require("./_sb");
 const pack = require("./_survey-pack");
+const firmLib = require("./_firm");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 
@@ -123,7 +124,7 @@ exports.handler = async (event) => {
     slug,
     createdAt: new Date().toISOString(),
     client: { name: clientName, logoUrl: String(body.clientLogoUrl || "").slice(0, 600) },
-    broker: { name: "Havill & Co." },
+    broker: { name: firmLib.nameOr(await firmLib.firm(profile.org_id), "") },
     dealId: dealId,
     org_id: profile.org_id,   // get-package only lets this org's portal links open it
     passcodeHash: hashPass(body.passcode, salt),

@@ -190,7 +190,7 @@ function nextAllowedStep(done, steps, contact) {
 // are people with no deliverable step left, for the caller to close out.
 // e.last_key (optional) is the dedup key of their last completed program touch;
 // when it carries a calendar tag, it decides where they stand (doneFromKey).
-function planProspectTouches(enrollments, steps, today) {
+function planProspectTouches(enrollments, steps, today, sender) {
   steps = steps || DEFAULT_STEPS;
   var last = steps.length;
   var rows = [], skipped = [], complete = [];
@@ -232,6 +232,8 @@ function planProspectTouches(enrollments, steps, today) {
       building: b.address || "",
       suite: (e.tenancy && e.tenancy.suite) || ""
     };
+    // who it's from: {{my_name}} {{my_title}} {{my_phone}} {{firm}} {{firm_website}}
+    if (sender) Object.keys(sender).forEach(function (k) { if (ctx[k] == null) ctx[k] = sender[k] == null ? "" : sender[k]; });
     var mailTo = step.type === "mail" ? mailAddress(c, co, e.tenancy) : null;
     rows.push({
       hs_contact_id: null,

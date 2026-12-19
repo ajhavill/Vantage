@@ -108,7 +108,7 @@ cross join (values
   ('Post-tour follow-up', 'deal-email', 'Same-day recap after touring space with a client.',
    'Today''s tour — quick recap', 'Hi {{first_name}},'||chr(10)||chr(10)||'Good tour today. Quick recap of what we saw and where each one nets out:'||chr(10)||chr(10)||'[space 1 — impression, economics, watch-outs]'||chr(10)||'[space 2 — …]'||chr(10)||chr(10)||'My read: [recommendation]. Next step is [action] — want me to start there?'||chr(10)||chr(10)||'Andrew'),
   ('Listing broker inquiry', 'deal-email', 'First outreach to a listing broker on a space.',
-   'Availability at {{building}}', 'Hi {{first_name}},'||chr(10)||chr(10)||'Representing a tenant looking at {{submarket}} — is {{suite}} at {{building}} still available? Rate, term, TI and delivery timing would help me evaluate.'||chr(10)||chr(10)||'Thanks,'||chr(10)||'Andrew Havill'||chr(10)||'Havill & Co.'),
+   'Availability at {{building}}', 'Hi {{first_name}},'||chr(10)||chr(10)||'Representing a tenant looking at {{submarket}} — is {{suite}} at {{building}} still available? Rate, term, TI and delivery timing would help me evaluate.'||chr(10)||chr(10)||'Thanks,'||chr(10)||'{{my_name}}'||chr(10)||'Havill & Co.'),
   ('Renewal conversation opener', 'relationship-email', 'Fires ~9–12 months before a client''s lease expiration.',
    'Your lease is closer than it feels', 'Hi {{first_name}},'||chr(10)||chr(10)||'Your lease at {{building}} comes up {{lease_expiration}}. The leverage window opens well before that — landlords price renewals very differently when they know a tenant has options.'||chr(10)||chr(10)||'Worth 20 minutes to map the timeline?'||chr(10)||chr(10)||'Andrew'),
   ('Referral thank-you', 'relationship-email', 'Immediately after someone sends a referral.',

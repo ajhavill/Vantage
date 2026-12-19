@@ -129,21 +129,21 @@ cross join (values
   (2,'call', null,
    'CALL #1 — reference the brochure. VM is OK on this one. Opener: "I mailed you a piece last week on what {{submarket}} tenants are paying — wanted to put a voice to it." If VM: send the same-day bridge email from the queue.'),
   (3,'email','What {{submarket}} landlords are asking right now',
-   'Hi {{first_name}},'||chr(10)||chr(10)||'Quick snapshot from the ground in {{submarket}}: asking rates, concessions, and where the leverage actually is for tenants right now. Happy to send the one-pager.'||chr(10)||chr(10)||'Worth 15 minutes to see what this means for {{company}}''s lease?'||chr(10)||chr(10)||'Andrew Havill'||chr(10)||'Havill & Co.'),
+   'Hi {{first_name}},'||chr(10)||chr(10)||'Quick snapshot from the ground in {{submarket}}: asking rates, concessions, and where the leverage actually is for tenants right now. Happy to send the one-pager.'||chr(10)||chr(10)||'Worth 15 minutes to see what this means for {{company}}''s lease?'||chr(10)||chr(10)||'{{my_name}}'||chr(10)||'Havill & Co.'),
   (4,'call', null,
    'CALL #2 — NO voicemail. If no answer, hang up; the engine advances automatically.'),
   (5,'email','{{company}} — one thing worth knowing about your building',
-   'Hi {{first_name}},'||chr(10)||chr(10)||'One building-specific note I thought you should have — recent activity near your space changes the math on a renewal.'||chr(10)||chr(10)||'15 minutes and I''ll show you exactly what I mean.'||chr(10)||chr(10)||'Andrew Havill'||chr(10)||'Havill & Co.'),
+   'Hi {{first_name}},'||chr(10)||chr(10)||'One building-specific note I thought you should have — recent activity near your space changes the math on a renewal.'||chr(10)||chr(10)||'15 minutes and I''ll show you exactly what I mean.'||chr(10)||chr(10)||'{{my_name}}'||chr(10)||'Havill & Co.'),
   (6,'mail', null,
    'PRINT + MAIL: Havill & Co. unique-value letter (single signer: Andrew Havill, DRE #02039670), hand-signed. Fresh Havill & Co. copy only — never the old HM letter.'),
   (7,'call', null,
    'CALL #3 — VM referencing the letter: "The letter I sent lays out the two ways tenants leave money on the table in {{submarket}} — the second one is the expensive one."'),
   (8,'email','15 minutes next week?',
-   'Hi {{first_name}},'||chr(10)||chr(10)||'Direct ask: 15–20 minutes to walk through what {{company}}''s options look like before your lease decision window narrows.'||chr(10)||chr(10)||'Would Tuesday 10am or Thursday 2pm work?'||chr(10)||chr(10)||'Andrew Havill'||chr(10)||'Havill & Co.'),
+   'Hi {{first_name}},'||chr(10)||chr(10)||'Direct ask: 15–20 minutes to walk through what {{company}}''s options look like before your lease decision window narrows.'||chr(10)||chr(10)||'Would Tuesday 10am or Thursday 2pm work?'||chr(10)||chr(10)||'{{my_name}}'||chr(10)||'Havill & Co.'),
   (9,'call', null,
    'CALL #4 — NO voicemail. Last live-touch attempt before the breakup email.'),
   (10,'email','Closing the loop',
-   'Hi {{first_name}},'||chr(10)||chr(10)||'I''ll stop reaching out — clearly the timing isn''t right, and I respect your inbox.'||chr(10)||chr(10)||'When {{company}}''s lease does come up, the market data is yours for the asking. No pitch, just the numbers.'||chr(10)||chr(10)||'Andrew Havill'||chr(10)||'Havill & Co.')
+   'Hi {{first_name}},'||chr(10)||chr(10)||'I''ll stop reaching out — clearly the timing isn''t right, and I respect your inbox.'||chr(10)||chr(10)||'When {{company}}''s lease does come up, the market data is yours for the asking. No pitch, just the numbers.'||chr(10)||chr(10)||'{{my_name}}'||chr(10)||'Havill & Co.')
 ) as t(step, touch_type, subject, body)
 -- Seed only an org that has no program yet. (The old "on conflict (org_id, step)"
 -- broke on a re-run once bd-builder.sql dropped that unique, and would have

@@ -928,7 +928,7 @@
       '<div class="crm-card"><h3>Sending</h3>' +
       '<div class="crm-field"><label>Mailing address (shown in every email; required by law)</label><textarea name="mailing_address" rows="2"' + d + ">" + esc(s.mailing_address || "") + "</textarea></div>" +
       '<div class="crm-field"><label>Sending domain</label><input type="text" name="sending_domain" placeholder="news.yourfirm.com" value="' + esc(s.sending_domain || "") + '"' + d + "></div>" +
-      '<div class="crm-grid2"><div class="crm-field"><label>From name</label><input type="text" name="from_name" placeholder="Havill &amp; Co." value="' + esc(s.from_name || "") + '"' + d + "></div>" +
+      '<div class="crm-grid2"><div class="crm-field"><label>From name</label><input type="text" name="from_name" placeholder="Your firm\'s name" value="' + esc(s.from_name || "") + '"' + d + "></div>" +
       '<div class="crm-field"><label>From email (on the sending domain)</label><input type="email" name="from_email" placeholder="hello@news.yourfirm.com" value="' + esc(s.from_email || "") + '"' + d + "></div></div>" +
       '<div class="crm-field"><label>Reply-to (where replies go)</label><input type="email" name="reply_to" value="' + esc(s.reply_to || "") + '"' + d + "></div>" +
       (admin ? '<button class="crm-btn primary" id="bSave">Save brand kit</button>' : "") + "</div>" +

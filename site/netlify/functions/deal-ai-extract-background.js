@@ -66,7 +66,7 @@ async function fetchPdfBase64(storagePath) {
 
 async function extractWithClaude(src, filename) {
   const system =
-    "You are an expert commercial real estate tenant-rep analyst at Havill & Co. You read a landlord's lease " +
+    "You are an expert commercial real estate tenant-rep analyst at a tenant-rep brokerage. You read a landlord's lease " +
     "PROPOSAL, Letter of Intent (LOI), or counter-offer and extract its economic terms precisely for the broker. " +
     "The material may be a PDF, or plain text pasted from an email or converted from a Word document — in the text " +
     "case, layout and tables are flattened, so read carefully and do not mistake a stray number for a term. " +

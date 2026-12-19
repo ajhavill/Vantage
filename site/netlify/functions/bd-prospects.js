@@ -21,6 +21,7 @@
 const sb = require("./_sb");
 const bd = require("./_bd");
 const warm = require("./_warm");
+const firmLib = require("./_firm");
 
 const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -181,7 +182,8 @@ async function markWarm(orgId, body) {
 
 // A meeting happened. The sequence stops, the meeting is logged, and a
 // follow-up email is drafted for approval on Today.
-async function meeting(orgId, body) {
+async function meeting(orgId, body, userId) {
+  const from = await firmLib.sender(orgId, userId);
   const enr = await enrollment(orgId, body.enrollment_id);
   if (!enr) return okJSON({ error: "That person isn't in outreach." });
   const first = (enr.contact && (enr.contact.first_name || String(enr.contact.full_name || "").split(" ")[0])) || "there";
@@ -194,7 +196,7 @@ async function meeting(orgId, body) {
       body: "Hi " + first + ",\n\nThank you for the time today. To recap what we covered:\n\n" +
         (notes ? notes.split(/\n+/).map((l) => "- " + l.trim()).join("\n") : "- [what they told you about the space, timing and what isn't working]") +
         "\n\nNext steps on my side:\n- A market survey of the options that fit " + co + "\n- A read on where your landlord has room to move\n\n" +
-        "I'll have both to you by [day]. If anything changes on your end before then, call me directly.\n\nAndrew Havill",
+        "I'll have both to you by [day]. If anything changes on your end before then, call me directly." + (firmLib.signoff(from) ? "\n\n" + firmLib.signoff(from) : ""),
       signal_note: notes || null
     },
     touch: { type: "meeting", direction: "outbound", outcome: "meeting held", notes: notes }
@@ -320,7 +322,7 @@ exports.handler = async (event) => {
   if (action === "enroll") return enroll(orgId, body);
   if (action === "stop") return stop(orgId, body);
   if (action === "warm") return markWarm(orgId, body);
-  if (action === "meeting") return meeting(orgId, body);
+  if (action === "meeting") return meeting(orgId, body, user.id);
   if (action === "brief") return brief(orgId, body);
   if (action === "enrich") return enrich(orgId, body);
   return okJSON({ error: "Unknown action." });

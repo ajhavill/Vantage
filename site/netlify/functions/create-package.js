@@ -7,6 +7,7 @@
 
 const { getStore, connectLambda } = require("@netlify/blobs");
 const crypto = require("crypto");
+const firmLib = require("./_firm");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 
@@ -41,7 +42,7 @@ exports.handler = async (event) => {
     slug,
     createdAt: new Date().toISOString(),
     client: { name: String(body.clientName || "Client").slice(0, 120), logoUrl: String(body.clientLogoUrl || "").slice(0, 600) },
-    broker: { name: "Havill & Co." },
+    broker: { name: firmLib.nameOr(await firmLib.firm(), "") },
     passcodeHash: hashPass(body.passcode, salt),
     salt,
     buildings: body.buildings,

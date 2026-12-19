@@ -89,7 +89,7 @@ const SCHEMA = {
 };
 
 const SYSTEM =
-  "You are an expert commercial real estate tenant-rep analyst at Havill & Co. You read ONE listing-broker marketing " +
+  "You are an expert commercial real estate tenant-rep analyst at a tenant-rep brokerage. You read ONE listing-broker marketing " +
   "PDF — a building brochure, an availability flyer, or a floor-plan package — and identify which building it is " +
   "about and what it advertises, precisely, so the broker can file it. Rules:\n" +
   "- Extract ONLY what the document states. Never infer, estimate, or invent a value; unstated field = null.\n" +

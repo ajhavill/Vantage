@@ -59,7 +59,7 @@ async function fetchPdfBase64(storagePath) {
 
 async function abstractWithClaude(pdfB64, filename) {
   const system =
-    "You are an expert commercial real estate tenant-rep attorney's analyst at Havill & Co. reviewing an EXECUTED " +
+    "You are an expert commercial real estate tenant-rep attorney's analyst at a tenant-rep brokerage. reviewing an EXECUTED " +
     "office lease on behalf of the TENANT. Do two things. (1) Abstract the key business terms exactly as written — never " +
     "infer a figure that isn't stated; use null for anything not found. Dates as ISO yyyy-mm-dd. size_sf and base_rent_psf " +
     "numeric; base_rent_psf is the starting base rent in dollars per square foot per MONTH. If the source states a yearly rate (\"per year\", \"/yr\", \"annually\", or an office rate above about $15/SF with no period given), divide it by 12; if it gives only a total monthly rent, divide that by the square footage. Put renewal/expansion/termination options and ROFO/ROFR into `options` as concise text. Pull every " +
