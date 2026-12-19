@@ -57,7 +57,7 @@ async function sender(orgId, userId) {
   } catch (e) { p = null; }
   p = p || {};
   return { my_name: clean(p.full_name, 120), my_title: clean(p.title, 120), my_phone: clean(p.phone, 40) || f.phone,
-    firm: f.name, firm_website: f.website };
+    firm: f.name, firm_at: f.name ? " at " + f.name : "", firm_website: f.website };
 }
 // "Jane Doe\nPrincipal\nAcme Realty" (blank parts dropped)
 function signoff(s) { return [s && s.my_name, s && s.my_title, s && s.firm].filter(Boolean).join("\n"); }

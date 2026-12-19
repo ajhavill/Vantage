@@ -57,3 +57,8 @@ do $$ begin
              where body like '%' || chr(10) || 'Andrew Havill%'$q$;
   end if;
 end $$;
+
+-- The call-1 voicemail script introduces the caller by name and firm.
+update public.bd_templates
+   set body = replace(body, 'this is Andrew Havill at Havill & Co.', 'this is {{my_name}}{{firm_at}}.')
+ where touch_type = 'call' and body like '%this is Andrew Havill at Havill & Co.%';
