@@ -34,7 +34,7 @@ async function firm(orgId) {
 }
 
 // "Havill & Co." or "our firm"
-function nameOr(f, fallback) { return (f && f.name) || fallback || "our firm"; }
+function nameOr(f, fallback) { return (f && f.name) || (fallback == null ? "our firm" : fallback); }
 // " at Havill & Co." or ""
 function atFirm(f) { return f && f.name ? " at " + f.name : ""; }
 // "Greater Los Angeles" or "the local"

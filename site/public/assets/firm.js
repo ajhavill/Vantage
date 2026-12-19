@@ -50,7 +50,7 @@
     p = p || {}; f = f || {};
     return [p.name, p.title, f.name, p.phone || f.phone].filter(function (x) { return x; }).join("\n");
   }
-  function nameOr(f, fallback) { return (f && f.name) || fallback || "our firm"; }
+  function nameOr(f, fallback) { return (f && f.name) || (fallback == null ? "our firm" : fallback); }
   function atFirm(f) { return f && f.name ? " at " + f.name : ""; }
   function forget() { firmP = null; meP = null; }
 

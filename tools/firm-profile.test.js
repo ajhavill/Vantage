@@ -44,6 +44,8 @@ async function test(name, fn) {
     assert.strictEqual(f.name, "");
     assert.strictEqual(firmLib.atFirm(f), "");
     assert.strictEqual(firmLib.nameOr(f, "the firm"), "the firm");
+    assert.strictEqual(firmLib.nameOr(f, ""), "");
+    assert.strictEqual(firmLib.nameOr(f), "our firm");
   });
   await test("sender() fills the sign-off merge fields; blank parts drop out", async () => {
     db = { orgs: [{ id: "00000000-0000-0000-0000-000000000001", name: "Acme Realty" }], crm_settings: [{ firm_phone: "555-0100" }], profiles: [{ full_name: "Jane Doe", title: null, phone: null }] };
