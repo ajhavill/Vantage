@@ -357,17 +357,18 @@
 
     // ---- header actions
     var b;
-    if ((b = el.querySelector("#sqApprove"))) b.onclick = function () {
+    var bApprove = el.querySelector("#sqApprove");
+    if (bApprove) bApprove.onclick = function () {
       if (dirty) { CRM.toast("Save your changes first.", "err"); return; }
       var emails = x.steps.filter(function (r) { return r.touch_type === "email"; }).length;
       CRM.confirm("Approve “" + nameOf(x) + "”? From now on its " + emails + " email step" + (emails === 1 ? "" : "s") + " go out on their own from each person's owner's Gmail, weekdays 8am to 6pm, until someone replies. Calls, letters and LinkedIn steps still wait on Today.", "Approve").then(function (ok) {
         if (!ok) return;
-        b.disabled = true;
+        bApprove.disabled = true;
         CRM.api("crm-sequences", { action: "approve", program: x.program }).then(function (res) {
-          if (res.skipped) { CRM.toast(res.skipped, "err"); b.disabled = false; return; }
+          if (res.skipped) { CRM.toast(res.skipped, "err"); bApprove.disabled = false; return; }
           CRM.toast(res.unfinished && res.unfinished.length ? "Approved. Still unfinished, so held for a person: " + res.unfinished.join(", ") : "Approved. It's running.");
           CRM.refresh();
-        }, function (e) { b.disabled = false; CRM.toast(e.message, "err"); });
+        }, function (e) { bApprove.disabled = false; CRM.toast(e.message, "err"); });
       });
     };
     if ((b = el.querySelector("#sqPause"))) b.onclick = function () {
@@ -618,29 +619,31 @@
         }
         h += "</div>";
         el.innerHTML = h;
-        var b;
-        if ((b = el.querySelector("#sqConnect"))) b.onclick = function () {
-          b.disabled = true;
+        // One variable per button: a shared `b` was reassigned to the later (missing) buttons,
+        // so Connect's handler ran with b === null and crashed before reaching Google.
+        var bConn = el.querySelector("#sqConnect"), bDisc = el.querySelector("#sqDisc"), bSync = el.querySelector("#sqSync");
+        if (bConn) bConn.onclick = function () {
+          bConn.disabled = true;
           CRM.api("crm-google-connect", { action: "connect" }).then(function (res) {
             if (res.url) { location.href = res.url; return; }
-            b.disabled = false; CRM.toast(res.skipped || "Google isn't set up yet.", "err");
-          }, function (e) { b.disabled = false; CRM.toast(e.message, "err"); });
+            bConn.disabled = false; CRM.toast(res.skipped || "Google isn't set up yet.", "err");
+          }, function (e) { bConn.disabled = false; CRM.toast(e.message, "err"); });
         };
-        if ((b = el.querySelector("#sqDisc"))) b.onclick = function () {
+        if (bDisc) bDisc.onclick = function () {
           CRM.confirm("Disconnect " + (mine.address || "your Google account") + "? Approved sequences stop sending for the people you own, and your mail and calendar stop syncing.", "Disconnect", true).then(function (ok) {
             if (!ok) return;
             CRM.api("crm-google-connect", { action: "disconnect" }).then(function () { CRM.toast("Disconnected"); CRM.renderMailboxSettings(el); }, function (e) { CRM.toast(e.message, "err"); });
           });
         };
-        if ((b = el.querySelector("#sqSync"))) b.onclick = function () {
-          b.disabled = true; b.textContent = "Checking…";
+        if (bSync) bSync.onclick = function () {
+          bSync.disabled = true; bSync.textContent = "Checking…";
           CRM.token().then(function (tok) {
             return fetch("/.netlify/functions/crm-mail-sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: "now", token: tok }) });
           }).then(function (res) { return res.json().catch(function () { return {}; }); }).then(function (j) {
             var mineRes = (j.mailboxes || []).filter(function (x) { return x.mailbox === mine.address; })[0];
             CRM.toast(j.skipped ? j.skipped : mineRes ? (mineRes.error ? "Couldn't check: " + mineRes.error : mineRes.logged + " new email" + (mineRes.logged === 1 ? "" : "s") + " logged" + (mineRes.replies ? ", " + mineRes.replies + " repl" + (mineRes.replies === 1 ? "y" : "ies") : "")) : "Checked");
             CRM.renderMailboxSettings(el);
-          }, function (e) { b.disabled = false; b.textContent = "Check mail now"; CRM.toast(e.message, "err"); });
+          }, function (e) { bSync.disabled = false; bSync.textContent = "Check mail now"; CRM.toast(e.message, "err"); });
         };
       });
     }).catch(function (e) { el.innerHTML = '<p class="crm-faint">' + E(e.message) + "</p>"; });
