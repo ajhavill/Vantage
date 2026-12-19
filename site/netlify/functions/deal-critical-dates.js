@@ -35,7 +35,7 @@ async function sendBrief(fromAddr, toAddr, clientName, items) {
   const lines = items.map((i) => "• " + fmt(i.date) + " — " + i.title + (i.client ? " (" + i.client + ")" : "")).join("\n");
   const text =
     "Your Vantage briefing — " + items.length + " item" + (items.length === 1 ? "" : "s") + " due in the next " + BRIEF_DAYS + " days:\n\n" +
-    lines + "\n\nOpen your dashboard to act on these: https://havill-vantage.netlify.app/deals\n\n— Vantage";
+    lines + "\n\nOpen your dashboard to act on these: " + (sb.siteUrl() || "https://havill-vantage.netlify.app") + "/deals\n\n— Vantage";
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",

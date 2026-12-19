@@ -8,6 +8,7 @@
 // notification); no-ops with a clear error if RESEND_API_KEY isn't set.
 
 const { configured, rest, userFromToken } = require("./_sb");
+const firmLib = require("./_firm");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); }
@@ -55,13 +56,14 @@ exports.handler = async (event) => {
 
   const link = siteUrl(event) + "/portal.html";
   const brokerName = me.full_name || "Your broker";
+  const firmName = firmLib.nameOr(await firmLib.firm(me.org_id), "Your broker");
   const html = '<div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:8px 4px">' +
-    '<div style="font-size:22px;font-weight:800;color:#1B2A4A">Vantage<span style="color:#2D6E7E">.</span> <span style="font-size:11px;font-weight:500;color:#8A93A0;letter-spacing:.04em;text-transform:uppercase">by Havill &amp; Co.</span></div>' +
+    '<div style="font-size:22px;font-weight:800;color:#1B2A4A">Vantage<span style="color:#2D6E7E">.</span> <span style="font-size:11px;font-weight:500;color:#8A93A0;letter-spacing:.04em;text-transform:uppercase">by ' + esc(firmName) + '</span></div>' +
     '<h2 style="margin:18px 0 4px;font-size:18px;color:#1B2A4A">There\'s something new in your portal</h2>' +
     '<p style="color:#55606F;margin:0 0 14px">' + esc(brokerName) + " shared an update with you." + '</p>' +
     (note ? '<p style="color:#333;background:#F6F7F9;border-radius:9px;padding:12px 14px;margin:0 0 18px;line-height:1.6">' + esc(note) + '</p>' : "") +
     '<p style="margin:0 0 22px"><a href="' + esc(link) + '" style="background:#1B2A4A;color:#fff;padding:12px 22px;border-radius:9px;text-decoration:none;font-weight:600;display:inline-block">Open your portal &rarr;</a></p>' +
-    '<p style="color:#8A93A0;font-size:12px;margin:0">You\'re receiving this because Havill &amp; Co. shares your leasing updates through the Vantage portal.</p></div>';
+    '<p style="color:#8A93A0;font-size:12px;margin:0">You\'re receiving this because ' + esc(firmName) + ' shares your leasing updates through the Vantage portal.</p></div>';
 
   const from = process.env.RESEND_FROM || "Vantage <onboarding@resend.dev>";
   // Send ONE email per recipient so co-workers at the client don't see each

@@ -22,6 +22,7 @@
 const sb = require("./_sb");
 const bd = require("./_bd");
 const outreach = require("./_outreach");
+const firmLib = require("./_firm");
 
 const okJSON = (o) => ({ statusCode: 200, headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
 
@@ -151,6 +152,7 @@ exports.handler = async (event) => {
   if (!enr.ok) problems.push(enr.error);
 
   // plan each sequence's people against that sequence's steps
+  const from = await firmLib.sender(org);
   const byProgram = {};
   enr.rows.forEach((e) => { const p = e.program || "10-step"; (byProgram[p] = byProgram[p] || []).push(e); });
   const cache = {};
@@ -160,7 +162,7 @@ exports.handler = async (event) => {
     const steps = await outreach.loadSteps(org, program, cache);
     stepsTotal += steps.length;
     if (!steps.length) emptyPrograms.push(program);
-    const plan = bd.planProspectTouches(byProgram[program], steps, today);
+    const plan = bd.planProspectTouches(byProgram[program], steps, today, from);
     pPlan.rows.push.apply(pPlan.rows, plan.rows);
     pPlan.skipped.push.apply(pPlan.skipped, plan.skipped);
     pPlan.complete.push.apply(pPlan.complete, plan.complete);

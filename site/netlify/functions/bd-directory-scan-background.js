@@ -23,6 +23,9 @@
 // Requires env var ANTHROPIC_API_KEY (+ SUPABASE_URL / SERVICE_ROLE via _sb).
 
 const sb = require("./_sb");
+const firmLib = require("./_firm");
+let MARKET_NOW = "Greater Los Angeles";
+let FIRM_NOW = null; // set per scan from the firm profile
 
 // The model researches with the server-side web_search tool, so it runs an
 // agentic loop on Anthropic's side. Each turn is capped at 10 tool iterations
@@ -49,7 +52,7 @@ const JSON_SHAPE =
   '"unreadable":["Suite 310 — name blurred, starts with \\"Vell\\""]}';
 
 const SYSTEM =
-  "You are a tenant-rep research analyst at Havill & Co., a Los Angeles tenant-representation brokerage. " +
+  "You are a tenant-rep research analyst{{AT_FIRM}}, a {{MARKET}} tenant-representation brokerage. " +
   "The broker photographs a building's lobby directory; you turn it into a qualified prospect list.\n\n" +
   "STEP 1 — READ THE BOARD. Transcribe every tenant listed in the image(s): company name exactly as posted, " +
   "plus the suite/floor when shown. Include every distinct tenant, including ones that look small or " +
@@ -69,7 +72,7 @@ const SYSTEM =
   "Management', 'Healthcare', 'Architecture & Design', 'Nonprofit', ...).\n" +
   "- `description`: ONE sentence on what the company does.\n" +
   "- `hq_city` / `hq_state` / `hq_country`: where the company is headquartered (which is often NOT this building).\n" +
-  "- `la_employees`: your best estimate of headcount in the Greater Los Angeles metro — the number that drives " +
+  "- `la_employees`: your best estimate of headcount in the {{MARKET}} metro — the number that drives " +
   "how much space they occupy. LinkedIn blocks automated access, so this is an ESTIMATE from public sources " +
   "(company site team/leadership pages, news coverage, funding announcements, job postings, association " +
   "listings). Reason it out: a firm headquartered here has most of its people here; a satellite office of a " +
@@ -130,7 +133,7 @@ async function callClaude(messages) {
       max_tokens: 16000,
       thinking: { type: "adaptive" },
       output_config: { effort: "high" },
-      system: SYSTEM,
+      system: SYSTEM.replace(/\{\{AT_FIRM\}\}/g, firmLib.atFirm(FIRM_NOW)).replace(/\{\{MARKET\}\}/g, MARKET_NOW),
       tools: [{ type: "web_search_20260209", name: "web_search", max_uses: MAX_SEARCHES }],
       messages: messages
     })
@@ -145,6 +148,8 @@ async function callClaude(messages) {
 }
 
 async function scanWithClaude(job) {
+  FIRM_NOW = await firmLib.firm();
+  MARKET_NOW = firmLib.marketOr(FIRM_NOW, "Greater Los Angeles");
   const photos = Array.isArray(job.photos) ? job.photos : [];
   const content = photos.map(function (p) {
     return { type: "image", source: { type: "base64", media_type: p.media_type, data: p.data } };
@@ -158,7 +163,7 @@ async function scanWithClaude(job) {
   content.push({
     type: "text",
     text: "This is the tenant directory for " +
-      (where.length ? where.join(", ") : "an office building in the Greater Los Angeles area") + ".\n" +
+      (where.length ? where.join(", ") : "an office building in the " + MARKET_NOW + " area") + ".\n" +
       (job.note ? "Broker's note: " + job.note + "\n" : "") +
       "Read every tenant off the board, research each company per your instructions, and return the JSON object."
   });

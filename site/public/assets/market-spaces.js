@@ -305,6 +305,7 @@
   function getSB() {
     if (window.vantageSB) return window.vantageSB;
     if (!SB && window.supabase) { SB = window.supabase.createClient(SUPA_URL, ANON); window.vantageSB = SB; }
+    setTimeout(preloadSign, 0);
     return SB;
   }
 
@@ -676,13 +677,21 @@
     return fuzzy.length === 1 ? fuzzy[0] : null;
   }
 
+  // Your sign-off (CRM -> Settings -> Your details / Firm profile), loaded ahead of
+  // time so the email opens on the click itself.
+  var SIGN = "", SIGN_P = null;
+  function preloadSign() {
+    if (SIGN_P || !window.VFirm || !window.vantageSB) return;
+    SIGN_P = Promise.all([window.VFirm.me(), window.VFirm.load()]).then(function (r) { SIGN = window.VFirm.signoff(r[0], r[1]); }, function () { SIGN_P = null; });
+  }
   function verifyMail(r) {
+    preloadSign();
     var addr = r.address || r.building_name || "";
     var subject = "Availability check — " + addr + (r.suite ? " Suite " + r.suite : "");
     var body = "Hi" + (r.listing_broker ? " " + r.listing_broker.split(" ")[0] : "") + ",\n\n" +
       "Could you confirm whether " + addr + (r.suite ? ", Suite " + r.suite : "") + " is still available, and the current asking rate" + (r.sf ? " for the ~" + Number(r.sf).toLocaleString() + " SF" : "") + "?\n\n" +
       "I'm tracking it for a tenant requirement and want to make sure my information is current.\n\n" +
-      "Thank you,\nAndrew Havill\nHavill & Co.";
+      "Thank you," + (SIGN ? "\n" + SIGN : "");
     if (r.listing_email) {
       location.href = "mailto:" + encodeURIComponent(r.listing_email) + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
       return Promise.resolve("mailed");
@@ -697,6 +706,7 @@
   }
 
   function renderDossier() {
+    preloadSign();
     var body = document.querySelector("#detailView .dsr-body");
     if (!body) return;
     var sec = $("mspDsec");

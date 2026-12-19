@@ -659,7 +659,7 @@
     <div class="ag-by">Deal flow</div>
     <h1>Sign in</h1>
     <label for="agEmail">Email</label>
-    <input id="agEmail" type="email" autocomplete="username" placeholder="you@havillco.com">
+    <input id="agEmail" type="email" autocomplete="username" placeholder="you@yourfirm.com">
     <label for="agPass">Password</label>
     <input id="agPass" type="password" autocomplete="current-password" placeholder="••••••••">
     <button id="agBtn">Sign in</button>
@@ -732,6 +732,7 @@
 <script src="https://cdn.jsdelivr.net/npm/html-docx-js@0.3.1/dist/html-docx.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pizzip@3.1.7/dist/pizzip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/docxtemplater@3.50.0/build/docxtemplater.js"></script>
+<script src="assets/firm.js"></script>
 <script src="assets/van.js"></script>
 <script src="assets/proposal-econ.js"></script>
 <script src="assets/proposal-check.js"></script>
@@ -795,6 +796,7 @@ window.DF = (function(){
     ['Closeout','Client move-in / handoff']
   ];
 
+  function FIRM(){ return window._vFirm||{}; }
   var sb=null, me=null, deals=[], _rec=null, _aiTmpls=[], _lhTmpls=[], _showClosed=false, _curRound=null, _view='board', _agg=null;
 
   /* ---------- tiny helpers ---------- */
@@ -899,6 +901,8 @@ window.DF = (function(){
     if(!window.supabase){ $('authGate').style.display='flex'; $('agErr').textContent='Could not reach the login service. Check your connection and refresh.'; return; }
     sb=window.supabase.createClient(SUPA_URL, SUPA_ANON);
     window.vantageSB=sb;
+    // the firm's name, website and market (CRM → Settings → Firm profile)
+    if(window.VFirm) VFirm.load().then(function(f){ window._vFirm=f; });
     async function login(){
       var btn=$('agBtn'), err=$('agErr');
       var email=($('agEmail').value||'').trim(), pass=$('agPass').value||'';
@@ -3640,7 +3644,7 @@ window.DF = (function(){
     var req=($('rfp_req').value||'').trim();
     if(!req){ $('rfp_err').textContent='Add a line or two about the requirement first.'; return; }
     btn.disabled=true; btn.textContent='Drafting…'; $('rfp_err').textContent='';
-    var ask='Draft a professional Request for Proposal (RFP) document from me — the tenant\'s broker at Havill & Co. — on behalf of my client'
+    var ask='Draft a professional Request for Proposal (RFP) document from me — the tenant\'s broker'+(FIRM().name?' at '+FIRM().name:'')+' — on behalf of my client'
       + (d.client_name?' '+d.client_name:'')+', to be sent to the listing brokers of the buildings we are considering. '
       + 'Base it on this requirement: '+req+'. Structure it as a clean business document: a short intro, the space requirement, our desired lease economics to respond to, the timeline, and a clear list of exactly what each landlord should include in their proposal (base rent and structure, operating expenses, tenant improvement allowance, free rent, annual escalations, renewal/expansion options, and parking). Keep it firm but professional. Output ONLY the RFP document in clean markdown — no preamble or commentary.';
     try{
@@ -4786,7 +4790,7 @@ window.DF = (function(){
         return (e&&sf)?Math.round(e.costPerSF*sf):null;
       })),
       [],
-      ['Net effective rent normalizes each proposal to one $/SF/mo (gross-equivalent): base + opex, base escalated annually, free rent abating base only, TI credited up front, spread over the term. Prepared by Havill & Co.']
+      ['Net effective rent normalizes each proposal to one $/SF/mo (gross-equivalent): base + opex, base escalated annually, free rent abating base only, TI credited up front, spread over the term.'+(FIRM().name?' Prepared by '+FIRM().name+'.':'')]
     ];
     var ws=XLSX.utils.aoa_to_sheet(aoa);
     ws['!cols']=[{wch:30}].concat(c.cols.map(function(){ return {wch:24}; }));
@@ -5612,7 +5616,7 @@ window.DF = (function(){
       +'.ft{margin-top:26px;border-top:1px solid #D5D9DE;padding-top:8px;color:#6B7480;font-size:10px;text-align:center}'
       +'@media print{body{padding:22px}}'
       +'</style></head><body>'
-      +'<div class="lh"><div class="n">HAVILL &amp; CO.</div><div class="t">COMMERCIAL REAL ESTATE · TENANT REPRESENTATION</div></div>'
+      +'<div class="lh">'+(FIRM().name?'<div class="n">'+esc(FIRM().name.toUpperCase())+'</div>':'')+'<div class="t">COMMERCIAL REAL ESTATE · TENANT REPRESENTATION</div></div>'
       +'<h1>Occupancy Cost Analysis — '+client+'</h1><div class="date">Prepared '+new Date().toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'})+' · Discount rate '+dr+'%</div>'
       +rec
       +'<table class="cmp"><thead><tr>'+head+'</tr></thead><tbody>'+rows+'</tbody></table>'
@@ -5632,7 +5636,7 @@ window.DF = (function(){
     var client=((d&&d.client_name)||'Client');
     var runs=computeRuns();
     var wb=XLSX.utils.book_new();
-    var sum=[['Occupancy Cost Analysis — '+client],['Prepared '+new Date().toLocaleDateString()+' · Havill & Co.'],[],
+    var sum=[['Occupancy Cost Analysis — '+client],['Prepared '+new Date().toLocaleDateString()+(FIRM().name?' · '+FIRM().name:'')],[],
       ['Option','Side','Structure','Size (RSF)','Term (months)','Net Eff $/SF/mo','Net Eff $/SF/yr','All-in $ (term)','NPV','NPV low','NPV high']];
     runs.forEach(function(r){ var o=r.input; sum.push([o.name,o.side,r.structure,r.base.rsf,r.termMonths, VModel.round2(r.base.netEffectivePSFmo), VModel.round2(r.base.netEffectivePSFyr), Math.round(r.base.allIn), Math.round(r.base.npv), Math.round(r.bands.low.npv), Math.round(r.bands.high.npv)]); });
     sum.push([]); sum.push(['Discount rate (%)',_model.discountRatePct,'Headcount',_model.headcountStart,'Density (usf/emp)',_model.densityUsfPerEmp,'Load',_model.loadFactor,'Growth L/B/H (%)',_model.growth.low+'/'+_model.growth.base+'/'+_model.growth.high]);
@@ -6153,7 +6157,7 @@ window.DF = (function(){
       var slot = tg.when ? new Date(tg.when).toLocaleString([], {weekday:'long',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}) : 'a time to be confirmed';
       // VERY short, one fixed time, and NEVER any client detail (client_name is
       // deliberately not passed — only "a client").
-      var ask='Write a very short tour-request email from '+brokerName+', a tenant-representation broker at Havill & Co., to '
+      var ask='Write a very short tour-request email from '+brokerName+', a tenant-representation broker'+(FIRM().name?' at '+FIRM().name:'')+', to '
         + (tg.contact.name||'the listing broker')+(tg.contact.company?' at '+tg.contact.company:'')
         + ', the listing broker for '+tg.name+(tg.addr?' ('+tg.addr+')':'')+'. '
         + 'The entire email must be 2-3 sentences. State that '+brokerName+' has a client who would like to tour '+tg.name+' at '+slot

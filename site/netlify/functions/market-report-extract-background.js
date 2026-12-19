@@ -45,7 +45,7 @@ const JSON_SHAPE =
   '"netAbsorptionSf":45000,"subleaseSf":610000,"avgAskingRate":5.12,"classARate":null}]}';
 
 const SYSTEM =
-  "You are an expert commercial real estate research analyst at Havill & Co., a tenant-rep firm. You read a " +
+  "You are an expert commercial real estate research analyst at a tenant-rep brokerage. You read a " +
   "brokerage's published quarterly market report (CBRE Figures, JLL Market Dynamics, Cushman & Wakefield MarketBeat, " +
   "Colliers, Newmark, Savills, Lee & Associates, Kidder Mathews, or similar research PDF) and extract its statistics " +
   "precisely for the broker. Rules:\n" +

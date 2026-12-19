@@ -92,9 +92,11 @@
   function render(el) {
     css();
     var admin = CRM.isAdmin();
-    var secs = [["stTeam", "Team & roles"], ["stMail", "Email accounts"], ["stBrand", "Brand kit & marketing"], ["stLimits", "Sending limits"], ["stDigest", "Morning digest"], ["stRenew", "Renewal rules"], ["stStages", "Pipeline stages"], ["stFields", "Custom fields"]];
+    var secs = [["stFirm", "Firm profile"], ["stMe", "Your details"], ["stTeam", "Team & roles"], ["stMail", "Email accounts"], ["stBrand", "Brand kit & marketing"], ["stLimits", "Sending limits"], ["stDigest", "Morning digest"], ["stRenew", "Renewal rules"], ["stStages", "Pipeline stages"], ["stFields", "Custom fields"]];
     el.innerHTML = '<div class="crm-head"><div><h1>Settings</h1><div class="sub">' + (admin ? "Each section saves on its own." : "Only an admin can change these. You can see how things are set up.") + "</div></div></div>" +
       '<nav class="st-nav">' + secs.map(function (s) { return '<a href="javascript:void 0" data-go="' + s[0] + '">' + esc(s[1]) + "</a>"; }).join("") + "</nav>" +
+      card("stFirm", "Firm profile", "The firm's name, website and market. Pages, PDFs, emails and Van's drafts all read from here, so changing firms later is one edit.") +
+      card("stMe", "Your details", "How your name and sign-off appear on drafts, emails and PDFs.") +
       card("stTeam", "Team & roles", "Brokers see every company and person and their own deals. Assistants never see deals or commissions. Admins can change firm settings.") +
       card("stMail", "Email accounts", "Each broker connects their own Gmail and Calendar.") +
       card("stBrand", "Brand kit & marketing sending") +
@@ -106,7 +108,7 @@
     el.querySelectorAll("[data-go]").forEach(function (a) { a.onclick = function () { var t = el.querySelector("#" + a.getAttribute("data-go")); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); }; });
     var run = function (fn, id) { return Promise.resolve().then(function () { return fn(body(el, id), admin); }).catch(function (e) { body(el, id).innerHTML = CRM.empty("Couldn't load this section: " + esc(e.message || e)); }); };
     return Promise.all([
-      run(team, "stTeam"), run(mailboxes, "stMail"), run(brand, "stBrand"), run(limits, "stLimits"),
+      run(firm, "stFirm"), run(myDetails, "stMe"), run(team, "stTeam"), run(mailboxes, "stMail"), run(brand, "stBrand"), run(limits, "stLimits"),
       run(digest, "stDigest"), run(renewals, "stRenew"), run(stages, "stStages"), run(fields, "stFields")
     ]);
   }
@@ -167,6 +169,47 @@
     var s = CRM.settings || {};
     box.innerHTML = '<p class="st-ro">The email brand kit and marketing sending settings will appear here once marketing is set up.</p>' +
       '<div class="crm-kv"><div class="k">Sending domain</div><div>' + esc(s.sending_domain || "Not set") + '</div><div class="k">Mailing address</div><div>' + esc(s.mailing_address || "Not set") + "</div></div>";
+  }
+
+  /* ---- firm profile ---- */
+  function firm(box, admin) {
+    var orgId = CRM.me.org_id;
+    return CRM.q(CRM.sb.from("orgs").select("name").eq("id", orgId).limit(1)).then(function (rows) {
+      var s = CRM.settings || {}, name = (rows && rows[0] && rows[0].name) || "";
+      var f = function (id, label, val, ph) { return '<div class="crm-field"><label>' + label + '</label><input type="text" id="' + id + '" value="' + esc(val || "") + '" placeholder="' + esc(ph) + '"' + dis(admin) + "></div>"; };
+      box.innerHTML = '<div class="crm-grid2">' + f("stFirmName", "Firm name", name, "e.g. Acme Realty") + f("stFirmWeb", "Website", s.firm_website, "e.g. acmerealty.com") +
+        f("stFirmPhone", "Main phone", s.firm_phone, "Optional") + f("stFirmMkt", "Market you cover", s.firm_market, "e.g. Greater Los Angeles") + "</div>" +
+        (admin ? '<div class="st-foot"><button class="crm-btn primary" id="stFirmSave">Save</button></div>' : "");
+      var b = box.querySelector("#stFirmSave");
+      if (b) b.onclick = function () {
+        var v = function (id) { return box.querySelector("#" + id).value.trim(); };
+        if (!v("stFirmName")) { CRM.toast("The firm needs a name.", "err"); return; }
+        b.disabled = true;
+        CRM.q(CRM.sb.rpc("crm_set_firm_profile", { p_name: v("stFirmName"), p_website: v("stFirmWeb"), p_phone: v("stFirmPhone"), p_market: v("stFirmMkt") }))
+          .then(function () { if (window.VFirm) window.VFirm.forget(); return CRM.reloadSettings(); })
+          .then(function () { b.disabled = false; CRM.toast("Firm profile saved"); }, function (e) { b.disabled = false; CRM.toast(e.message, "err"); });
+      };
+    });
+  }
+
+  /* ---- your details (every teammate edits their own) ---- */
+  function myDetails(box) {
+    return CRM.q(CRM.sb.from("profiles").select("full_name,title,phone,email").eq("id", CRM.me.id).limit(1)).then(function (rows) {
+      var p = (rows && rows[0]) || {};
+      var f = function (id, label, val, ph) { return '<div class="crm-field"><label>' + label + '</label><input type="text" id="' + id + '" value="' + esc(val || "") + '" placeholder="' + esc(ph) + '"></div>'; };
+      box.innerHTML = '<div class="crm-grid2">' + f("stMeName", "Your name", p.full_name, "First and last") + f("stMeTitle", "Title", p.title, "e.g. Principal") +
+        f("stMePhone", "Direct phone", p.phone, "Optional") + '<div class="crm-field"><label>Sign-in email</label><input type="text" value="' + esc(p.email || "") + '" disabled></div></div>' +
+        '<div class="st-foot"><button class="crm-btn primary" id="stMeSave">Save</button></div>';
+      var b = box.querySelector("#stMeSave");
+      b.onclick = function () {
+        var v = function (id) { return box.querySelector("#" + id).value.trim().slice(0, 120); };
+        if (!v("stMeName")) { CRM.toast("Add your name.", "err"); return; }
+        b.disabled = true;
+        CRM.q(CRM.sb.from("profiles").update({ full_name: v("stMeName"), title: v("stMeTitle") || null, phone: v("stMePhone") || null }).eq("id", CRM.me.id).select("id"))
+          .then(function (r) { if (!r || !r.length) throw new Error("Couldn't save your details."); CRM.me.full_name = v("stMeName"); if (window.VFirm) window.VFirm.forget(); b.disabled = false; CRM.toast("Your details saved"); },
+            function (e) { b.disabled = false; CRM.toast(e.message, "err"); });
+      };
+    });
   }
 
   /* ---- limits ---- */

@@ -2323,7 +2323,7 @@
     var feedCard = '<div class="bdc-card"><h3>Feeds — ' + feeds.length + " registered</h3>" +
       (feeds.length ? '<table class="bdc-tbl">' + feedRows + "</table>"
         : (S.feeds === null ? '<div class="bdc-empty">Loading…</div>'
-          : '<div class="bdc-empty">No feeds yet. In havillalerts@gmail.com, create an alert at google.com/alerts with “Deliver to: RSS feed,” copy the RSS link, and paste it above.</div>')) +
+          : '<div class="bdc-empty">No feeds yet. In the Google account you use for alerts, create an alert at google.com/alerts with “Deliver to: RSS feed,” copy the RSS link, and paste it above.</div>')) +
       "</div>";
 
     var hist = S.sigHist || [];
@@ -2406,7 +2406,7 @@
     var libCard = '<div class="bdc-card"><h3>Asset library</h3>' + libBody + "</div>";
 
     el.innerHTML = head + progCard + libCard +
-      '<div class="bdc-note">Collateral is what physically goes out — upload the print-ready file and attach it to the cadence step that mails it. Emails here are the one-off copy you reach for by hand (tour follow-ups, renewal openers); the cadence steps keep their own copy inside the program. Merge fields: {{first_name}} {{last_name}} {{company}} {{submarket}} {{title}} — unknown fields render blank, never as braces.</div>';
+      '<div class="bdc-note">Collateral is what physically goes out — upload the print-ready file and attach it to the cadence step that mails it. Emails here are the one-off copy you reach for by hand (tour follow-ups, renewal openers); the cadence steps keep their own copy inside the program. Merge fields: {{first_name}} {{last_name}} {{company}} {{submarket}} {{title}}, and for your sign-off {{my_name}} {{my_title}} {{my_phone}} {{firm}} {{firm_website}} (from CRM → Settings) — unknown fields render blank, never as braces.</div>';
   }
 
   /* ---------------- render: proposals (templated proposals only) ---------------- */
@@ -2448,7 +2448,7 @@
     if (list === null) { el.innerHTML = head + '<div class="bdc-card"><div class="bdc-empty">' + (S.propErr ? "Couldn't load: " + esc(S.propErr) : "Loading templates…") + "</div></div>"; return; }
 
     var addCard = '<div class="bdc-card"><h3>Add a proposal template</h3><div class="bdc-form">' +
-      '<input id="bdcPropNewNm" placeholder="Template name — e.g. “Havill &amp; Co. standard proposal”" />' +
+      '<input id="bdcPropNewNm" placeholder="Template name — e.g. “Standard proposal”" />' +
       '<input id="bdcPropNewDs" placeholder="When to use it (optional)" />' +
       '<textarea id="bdcPropNewBo" rows="4" placeholder="The proposal text (optional). Placeholders like {{tenant_name}} or {{base_rent_psf}} get filled per deal."></textarea>' +
       '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
@@ -2459,7 +2459,7 @@
 
     var listCard = '<div class="bdc-card"><h3>Proposal templates — ' + list.length + "</h3>" +
       (list.length ? '<div class="bdc-q">' + list.map(propCardHtml).join("") + "</div>"
-        : '<div class="bdc-empty">No proposal templates yet. Add your standard proposal above — you have <em>Havill-Co-Proposal-Template.docx</em> sitting in the repo folder ready to upload.</div>') +
+        : '<div class="bdc-empty">No proposal templates yet. Add your standard proposal above (a .docx with {tags} or {{TAGS}} where the details go).</div>') +
       "</div>";
 
     el.innerHTML = head + addCard + listCard +

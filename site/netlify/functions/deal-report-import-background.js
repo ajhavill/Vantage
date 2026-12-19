@@ -55,7 +55,7 @@ const JSON_SHAPE = JSON.stringify({
 });
 
 const SYSTEM =
-  "You are an expert commercial real estate tenant-rep analyst at Havill & Co. You read a CoStar market report " +
+  "You are an expert commercial real estate tenant-rep analyst at a tenant-rep brokerage. You read a CoStar market report " +
   "(an Availability Report, Survey, or similar multi-building export) and extract every building and every available " +
   "space it lists, precisely, for the broker. Rules:\n" +
   "- Extract ONLY what the document states. Never infer, estimate, or invent a value; if a field isn't stated for a " +

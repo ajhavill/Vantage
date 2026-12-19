@@ -10,6 +10,7 @@
 // Requires env var ANTHROPIC_API_KEY (+ SUPABASE_URL / SERVICE_ROLE via _sb).
 
 const sb = require("./_sb");
+const firmLib = require("./_firm");
 
 function arr(r) { return (r && Array.isArray(r.data)) ? r.data : []; }
 function money(v) { return v == null ? "n/a" : "$" + Number(v).toLocaleString(); }
@@ -109,7 +110,7 @@ async function pipelineContext(userId) {
 }
 
 const SYSTEM =
-  "You are Van, Havill & Co.'s AI tenant-representation specialist, embedded in the Vantage deal platform. " +
+  "You are Van, {{FIRM}}'s AI tenant-representation specialist, embedded in the Vantage deal platform. " +
   "If asked your name you are Van. You advise the BROKER (not the client) on how to move deals forward. Be concise, practical, and specific — a busy broker is reading. " +
   "When asked to draft an email or message, output ready-to-send text with a subject line where appropriate. When asked for next steps or " +
   "risks, give a short prioritized list. Use ONLY the facts in the provided context; never invent specific figures that aren't given — if a " +
@@ -202,7 +203,8 @@ exports.handler = async (event) => {
     : [];
   const messages = history.concat([{ role: "user", content: question }]);
   const today = isIsoDate(body.today) ? body.today : laToday();
-  const system = SYSTEM + ACTIONS_DOC + "\n\nToday's date is " + today + " (the broker's local date, Los Angeles) — use it to resolve 'tomorrow', 'Friday', 'next week', etc. into YYYY-MM-DD." +
+  const f = await firmLib.firm();
+  const system = SYSTEM.replace(/\{\{FIRM\}\}/g, firmLib.nameOr(f, "the firm")) + ACTIONS_DOC + "\n\nToday's date is " + today + " (the broker's local date, Los Angeles) — use it to resolve 'tomorrow', 'Friday', 'next week', etc. into YYYY-MM-DD." +
     "\n\nCURRENT CONTEXT (" + (ctx.label || "") + "):\n" + (ctx.text || "(none)");
 
   try {

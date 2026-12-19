@@ -6,6 +6,7 @@
 // Supabase REST + service role; the unguessable slug is the prospect's access.
 
 const { configured, rest } = require("./_sb");
+const firmLib = require("./_firm");
 
 const json = (statusCode, obj) => ({ statusCode, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); }
@@ -14,6 +15,7 @@ function esc(s) { return String(s == null ? "" : s).replace(/[&<>]/g, function (
 async function notifyBroker(intakeRow, host) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey || !intakeRow || !intakeRow.owner_id) return;
+  const firmName = (await firmLib.firm(intakeRow.org_id || null)).name;
 
   let to = null;
   try {
@@ -39,7 +41,7 @@ async function notifyBroker(intakeRow, host) {
     '<p style="color:#55606F;margin:0 0 16px"><b>' + esc(company) + '</b> just completed their Vantage questionnaire.</p>' +
     (bits.length ? '<ul style="color:#333;line-height:1.7;padding-left:18px;margin:0 0 18px">' + bits.map(function (b) { return "<li>" + esc(b) + "</li>"; }).join("") + "</ul>" : "") +
     '<p style="margin:0 0 22px"><a href="' + esc(link) + '" style="background:#1B2A4A;color:#fff;padding:12px 22px;border-radius:9px;text-decoration:none;font-weight:600;display:inline-block">View results &amp; matched buildings &rarr;</a></p>' +
-    '<p style="color:#8A93A0;font-size:12px;margin:0">You\'re receiving this because a client you sent a questionnaire to responded. — Vantage, Havill &amp; Co.</p></div>';
+    '<p style="color:#8A93A0;font-size:12px;margin:0">You\'re receiving this because a client you sent a questionnaire to responded. — Vantage' + (firmName ? ", " + esc(firmName) : "") + '.</p></div>';
 
   const from = process.env.RESEND_FROM || "Vantage <onboarding@resend.dev>";
   try {

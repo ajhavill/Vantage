@@ -44,6 +44,7 @@ database, verified on a test Postgres on 2026-12-13.
 38. `crm-sequences.sql`
 39. `crm-marketing.sql`
 40. `crm-forms.sql`
+41. `firm-profile.sql` (firm name, website, market and your own sign-off, edited in CRM → Settings)
 
 ## Things to know
 
